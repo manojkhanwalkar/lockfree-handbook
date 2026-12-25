@@ -40,7 +40,7 @@ class StablePairTest {
   }
 
   @Test
-  void aTornFirstCollectIsNeverReturned() {
+  void tornFirstCollectIsNeverReturned() {
     // The adversary writes (1, 1) after the reader read first = 0 but before it read second.
     // The first collect is then the impossible pair (0, 1); the second collect must expose it.
     StablePair[] self = new StablePair[1];
@@ -58,7 +58,7 @@ class StablePairTest {
   }
 
   @Test
-  void aChangeToOnlyTheSecondFieldBetweenCollectsForcesARetry() {
+  void changeToOnlyTheSecondFieldBetweenCollectsForcesRetry() {
     StablePair[] self = new StablePair[1];
     AtomicInteger between = new AtomicInteger();
     StablePair p =
@@ -74,7 +74,7 @@ class StablePairTest {
   }
 
   @Test
-  void aChangeToOnlyTheFirstFieldBetweenCollectsForcesARetry() {
+  void changeToOnlyTheFirstFieldBetweenCollectsForcesRetry() {
     StablePair[] self = new StablePair[1];
     AtomicInteger between = new AtomicInteger();
     StablePair p =
@@ -90,7 +90,7 @@ class StablePairTest {
   }
 
   @Test
-  void aWriteOfTheSameValueStillCountsAsAChange() {
+  void writeOfTheSameValueStillCountsAsChange() {
     // Versions, not values, detect change: rewriting 0 over 0 must still force a retry.
     StablePair[] self = new StablePair[1];
     AtomicInteger between = new AtomicInteger();
@@ -107,7 +107,7 @@ class StablePairTest {
   }
 
   @Test
-  void aWriterChangingThePairBetweenEveryTwoCollectsStarvesTheReader() {
+  void writerChangingThePairBetweenEveryTwoCollectsStarvesTheReader() {
     int rounds = 500;
     StablePair[] self = new StablePair[1];
     AtomicInteger between = new AtomicInteger();
@@ -130,7 +130,7 @@ class StablePairTest {
   }
 
   @Test
-  void readsAreConsistentWhileARealWriterRuns() {
+  void readsAreConsistentWhileRealWriterRuns() {
     // Invariant of write(v): second is either first (both written) or first - 1 (between the two
     // field writes). A single-collect reader could see (v, v - 5) or (v - 1, v); this one never.
     StablePair p = new StablePair();

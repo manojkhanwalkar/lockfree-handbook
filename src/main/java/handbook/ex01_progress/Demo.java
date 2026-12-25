@@ -11,8 +11,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 /**
- * Shows the four progress guarantees by freezing one thread inside each structure and asking: can
- * the other threads still finish?
+ * Shows the four progress guarantees by freezing one thread inside each structure and asking
+ * whether the other threads still finish.
  */
 public final class Demo {
   /** Increments each of the three "other" threads does while a victim is frozen. */

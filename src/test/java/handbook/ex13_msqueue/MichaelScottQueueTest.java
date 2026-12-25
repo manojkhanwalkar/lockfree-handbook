@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import handbook.common.Config;
@@ -164,7 +165,8 @@ class MichaelScottQueueTest {
     victim.start();
     assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
     assertTrue(q.isTailLagging());
-    q.enqueue(2);
+    // Preemptive timeout: without helping this call would spin forever; fail it instead.
+    assertTimeoutPreemptively(Duration.ofSeconds(5), () -> q.enqueue(2));
     assertFalse(q.isTailLagging());
     gate.release();
     victim.join(5_000);
@@ -182,7 +184,7 @@ class MichaelScottQueueTest {
     victim.start();
     assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
     // head == tail and head.next != null: dequeue must advance tail, then return the item.
-    assertEquals(1, q.dequeue());
+    assertEquals(1, assertTimeoutPreemptively(Duration.ofSeconds(5), q::dequeue));
     assertFalse(q.isTailLagging());
     gate.release();
     victim.join(5_000);

@@ -24,7 +24,7 @@ The foundation is in place: the Maven build with Google Java Style gates, the sh
 | 10 | Bitonic counting network | Wait-free | 12 | `java -cp target/classes handbook.ex10_counting.Demo` | planned |
 | 11 | Treiber stack | Lock-free | 11 | `java -cp target/classes handbook.ex11_treiber.Demo` | planned |
 | 12 | Elimination backoff stack | Lock-free | 11 | `java -cp target/classes handbook.ex12_elimination.Demo` | planned |
-| 13 | Michael–Scott queue | Lock-free | 10 | `java -cp target/classes handbook.ex13_msqueue.Demo` | planned |
+| 13 | Michael–Scott queue | Lock-free | 10 | `java -cp target/classes handbook.ex13_msqueue.Demo` | [guide](docs/ex13_msqueue.md), done |
 | 14 | Kogan–Petrank queue | Wait-free | beyond AMP | `java -cp target/classes handbook.ex14_wfqueue.Demo` | planned |
 | 15 | Ordered list set | Lock-free; wait-free `contains` | 9 | `java -cp target/classes handbook.ex15_listset.Demo` | planned |
 | 16 | Split-ordered hash set | Lock-free | 13 | `java -cp target/classes handbook.ex16_hashset.Demo` | planned |

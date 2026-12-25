@@ -31,12 +31,16 @@ Uses from `handbook.common`: `Hook` (pause points `enq.afterLink` and `deq.befor
 
 ```java
 if (next != null) {
-  // HELPING: tail is lagging ...
+  // HELPING: tail is lagging; ...
   tail.compareAndSet(last, next);
   continue;
 }
-if (last.next.compareAndSet(null, node)) {   // LINEARIZATION POINT
+...
+// LINEARIZATION POINT: once this CAS succeeds the item is in the queue.
+if (last.next.compareAndSet(null, node)) {
+  // A stall test freezes the thread here: linked, but tail not yet moved.
   hook.at("enq.afterLink");
+  ...
   tail.compareAndSet(last, node);
   return;
 }
@@ -48,14 +52,23 @@ If `next` is not null, someone linked a node and has not moved `tail`: help, the
 
 ```java
 if (first == last) {
-  if (next == null) return null;          // empty
-  tail.compareAndSet(last, next);         // HELPING, then retry
+  if (next == null) {
+    // Dummy is also last and has no successor: the queue is empty.
+    return null;
+  }
+  // HELPING: ...
+  tail.compareAndSet(last, next);
   continue;
 }
-T value = next.value;                      // read before the CAS
+...
+T value = next.value;
+...
 hook.at("deq.beforeCas");
-if (head.compareAndSet(first, next)) {    // LINEARIZATION POINT
-  next.value = null;                       // only the winner clears
+...
+// LINEARIZATION POINT: when this CAS succeeds the item has left the queue.
+if (head.compareAndSet(first, next)) {
+  // Only the winner reaches here. ...
+  next.value = null;
   return value;
 }
 ```
@@ -99,6 +112,8 @@ java -cp target/classes handbook.ex13_msqueue.Demo
 ```
 
 ```
+handbook.seed=7 (replay with -Dhandbook.seed=7)
+Seed 7 (replay with -Dhandbook.seed)
 == Scenario 1: an enqueuer freezes after linking ==
 victim frozen after linking; tail lagging = true
 helper enqueued; tail lagging = false

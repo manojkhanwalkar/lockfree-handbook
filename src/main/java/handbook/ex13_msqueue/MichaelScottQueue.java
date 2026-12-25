@@ -45,8 +45,10 @@ public final class MichaelScottQueue<T> {
     }
   }
 
-  // Written only by a successful CAS in dequeue. Always points at the dummy node.
+  // Read by every enqueuer and dequeuer; atomic because dequeue CASes it. Written only by a
+  // successful CAS in dequeue. Always points at the dummy node.
   private final AtomicReference<Node<T>> head;
+  // Read by every enqueuer and dequeuer; atomic because enqueue and the helping steps CAS it.
   // Written only by CAS, in enqueue and in the helping steps. Never behind head.
   private final AtomicReference<Node<T>> tail;
   // Pause points for stall tests. Final and non-volatile on purpose (see spec).
@@ -176,7 +178,8 @@ public final class MichaelScottQueue<T> {
    * Reports whether {@code tail} currently lags, that is, a node has been linked but {@code tail}
    * has not yet been moved to it. Used by the demo and tests to show the helping step.
    *
-   * <p>Progress: wait-free (two reads). Linearization point: the read of {@code tail.next}.
+   * <p>Progress: wait-free (two reads). Linearization points: {@code false} at the read of {@code
+   * tail.next}; {@code true} at the read of {@code tail}, or at the link CAS if that came later.
    *
    * @return true if the last node is linked but not yet the tail
    */

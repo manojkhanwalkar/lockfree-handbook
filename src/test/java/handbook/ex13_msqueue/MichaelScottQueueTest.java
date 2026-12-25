@@ -2,6 +2,7 @@ package handbook.ex13_msqueue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -162,13 +163,17 @@ class MichaelScottQueueTest {
     var gate = new StallTest.Gate("enq.afterLink", 1);
     var q = new MichaelScottQueue<Integer>(gate);
     Thread victim = new Thread(() -> q.enqueue(1));
+    victim.setDaemon(true);
     victim.start();
-    assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
-    assertTrue(q.isTailLagging());
-    // Preemptive timeout: without helping this call would spin forever; fail it instead.
-    assertTimeoutPreemptively(Duration.ofSeconds(5), () -> q.enqueue(2));
-    assertFalse(q.isTailLagging());
-    gate.release();
+    try {
+      assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
+      assertTrue(q.isTailLagging());
+      // Preemptive timeout: without helping this call would spin forever; fail it instead.
+      assertTimeoutPreemptively(Duration.ofSeconds(5), () -> q.enqueue(2));
+      assertFalse(q.isTailLagging());
+    } finally {
+      gate.release();
+    }
     victim.join(5_000);
     assertFalse(victim.isAlive());
     assertEquals(1, q.dequeue());
@@ -181,12 +186,16 @@ class MichaelScottQueueTest {
     var gate = new StallTest.Gate("enq.afterLink", 1);
     var q = new MichaelScottQueue<Integer>(gate);
     Thread victim = new Thread(() -> q.enqueue(1));
+    victim.setDaemon(true);
     victim.start();
-    assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
-    // head == tail and head.next != null: dequeue must advance tail, then return the item.
-    assertEquals(1, assertTimeoutPreemptively(Duration.ofSeconds(5), q::dequeue));
-    assertFalse(q.isTailLagging());
-    gate.release();
+    try {
+      assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
+      // head == tail and head.next != null: dequeue must advance tail, then return the item.
+      assertEquals(1, assertTimeoutPreemptively(Duration.ofSeconds(5), q::dequeue));
+      assertFalse(q.isTailLagging());
+    } finally {
+      gate.release();
+    }
     victim.join(5_000);
     assertNull(q.dequeue());
   }
@@ -215,8 +224,10 @@ class MichaelScottQueueTest {
   void othersFinishWhileDequeuerFrozen() {
     var gate = new StallTest.Gate("deq.beforeCas", 1);
     var q = new MichaelScottQueue<Integer>(gate);
-    // Fill first so the victim has something to try to dequeue; the gate is armed already, so
-    // pre-fill with a queue-independent path: the victim itself dequeues after the others start.
+    // The victim enqueues one item, then freezes inside dequeue just before its head CAS. The
+    // other threads both enqueue and dequeue, so each must get past the frozen dequeuer: a
+    // dequeue that blocked other dequeuers (for example a lock held across the hook) would time
+    // out.
     boolean ok =
         StallTest.othersFinish(
             gate,
@@ -229,10 +240,45 @@ class MichaelScottQueueTest {
             id -> {
               for (int i = 0; i < 1_000; i++) {
                 q.enqueue(i);
+                q.dequeue();
               }
             },
             TIMEOUT);
-    assertTrue(ok);
+    assertTrue(ok, "other threads must finish while one dequeuer is frozen");
+  }
+
+  @Test
+  void oneThreadFinishesWhileThreeEnqueuersFrozen() throws Exception {
+    var gate = new StallTest.Gate("enq.afterLink", 3);
+    var q = new MichaelScottQueue<Integer>(gate);
+    Thread[] victims = new Thread[3];
+    for (int i = 0; i < victims.length; i++) {
+      int item = 100 + i;
+      victims[i] = new Thread(() -> q.enqueue(item));
+      victims[i].setDaemon(true);
+      victims[i].start();
+    }
+    try {
+      assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)), "three enqueuers should freeze");
+      // The one remaining thread must finish despite the three frozen after their links.
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(5),
+          () -> {
+            q.enqueue(1);
+            assertNotNull(q.dequeue());
+          });
+    } finally {
+      gate.release();
+    }
+    for (Thread t : victims) {
+      t.join(5_000);
+      assertFalse(t.isAlive());
+    }
+    int remaining = 0;
+    while (q.dequeue() != null) {
+      remaining++;
+    }
+    assertEquals(3, remaining);
   }
 
   @Test

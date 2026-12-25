@@ -37,25 +37,30 @@ public final class Demo {
     var gate = new StallTest.Gate("enq.afterLink", 1);
     var queue = new MichaelScottQueue<String>(gate);
     Thread victim = new Thread(() -> queue.enqueue("frozen"), "victim");
+    victim.setDaemon(true);
     victim.start();
-    // The victim has linked its node but not moved tail, so tail must be lagging.
-    check(gate.awaitFrozen(Duration.ofSeconds(5)), "victim did not reach the hook");
-    System.out.println("victim frozen after linking; tail lagging = " + queue.isTailLagging());
-    check(queue.isTailLagging(), "tail should lag while the enqueuer is frozen");
+    try {
+      // The victim has linked its node but not moved tail, so tail must be lagging.
+      check(gate.awaitFrozen(Duration.ofSeconds(5)), "victim did not reach the hook");
+      System.out.println("victim frozen after linking; tail lagging = " + queue.isTailLagging());
+      check(queue.isTailLagging(), "tail should lag while the enqueuer is frozen");
 
-    // Another enqueue must find the lag, help, and finish despite the frozen thread.
-    queue.enqueue("helper");
-    System.out.println("helper enqueued; tail lagging = " + queue.isTailLagging());
-    check(!queue.isTailLagging(), "helper should have repaired tail");
+      // Another enqueue must find the lag, help, and finish despite the frozen thread.
+      queue.enqueue("helper");
+      System.out.println("helper enqueued; tail lagging = " + queue.isTailLagging());
+      check(!queue.isTailLagging(), "helper should have repaired tail");
 
-    gate.release();
-    victim.join(5_000);
-    check(!victim.isAlive(), "victim did not finish after release");
-    String first = queue.dequeue();
-    String second = queue.dequeue();
-    System.out.println("dequeued in order: " + first + ", " + second);
-    check("frozen".equals(first) && "helper".equals(second), "FIFO order broken");
-    check(queue.dequeue() == null, "queue should be empty");
+      gate.release();
+      victim.join(5_000);
+      check(!victim.isAlive(), "victim did not finish after release");
+      String first = queue.dequeue();
+      String second = queue.dequeue();
+      System.out.println("dequeued in order: " + first + ", " + second);
+      check("frozen".equals(first) && "helper".equals(second), "FIFO order broken");
+      check(queue.dequeue() == null, "queue should be empty");
+    } finally {
+      gate.release();
+    }
   }
 
   /** Many producers and consumers; every item must come out exactly once. */

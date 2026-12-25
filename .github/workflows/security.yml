@@ -29,8 +29,7 @@ jobs:
           comment-summary-in-pr: on-failure
 
   # Trivy scans every declared dependency, not just the PR's changes, on PRs and on main (the Maven
-  # poms; npm only if a lock file is committed): a high or critical advisory with a fix fails it. The
-  # built images are scanned again in CI.
+  # poms; npm only if a lock file is committed): a high or critical advisory with a fix fails it.
   dependency-scan:
     name: Dependency scan
     runs-on: ubuntu-latest

@@ -1,6 +1,7 @@
 package handbook;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -18,22 +19,31 @@ import org.junit.jupiter.api.Test;
  * any one example, so CI runs it on every change, whichever examples were selected.
  *
  * <ul>
- *   <li>An example imports only the JDK, {@code handbook.common} and its own package.
+ *   <li>An example refers only to the JDK, {@code handbook.common} and its own package, by import
+ *       or by fully qualified name, and each file's {@code package} matches its directory.
  *   <li>Algorithm code takes no locks: {@code synchronized}, {@code java.util.concurrent.locks},
- *       blocking queues and {@code ConcurrentHashMap} appear only in {@code handbook.common} and in
- *       files marked {@code BLOCKING BASELINE}.
+ *       blocking queues, latches, semaphores and {@code ConcurrentHashMap} appear only in {@code
+ *       handbook.common} and in files with a comment line starting {@code BLOCKING BASELINE:}.
  * </ul>
  */
 class RulesTest {
   private static final Path MAIN = Path.of("src/main/java/handbook");
   private static final Pattern EXAMPLE_DIR = Pattern.compile("ex\\d\\d_[a-z0-9_]+");
-  private static final Pattern IMPORT =
-      Pattern.compile("^import\\s+(?:static\\s+)?handbook\\.(\\w+)", Pattern.MULTILINE);
+
+  /** Any mention of another example's package, as an import or inline. */
+  private static final Pattern EXAMPLE_REF =
+      Pattern.compile("\\bhandbook\\.(ex\\d\\d_[a-z0-9_]+)\\b");
+
+  private static final Pattern PACKAGE =
+      Pattern.compile("^package\\s+handbook\\.(\\w+)", Pattern.MULTILINE);
+  private static final Pattern BASELINE_MARKER =
+      Pattern.compile("^\\s*(?://|\\*)\\s*BLOCKING BASELINE:", Pattern.MULTILINE);
   private static final Pattern LOCKING =
       Pattern.compile(
           "\\bsynchronized\\b|java\\.util\\.concurrent\\.locks|\\bBlockingQueue\\b"
               + "|\\bLinkedBlockingQueue\\b|\\bArrayBlockingQueue\\b|\\bConcurrentHashMap\\b"
-              + "|\\bReentrantLock\\b");
+              + "|\\bReentrantLock\\b|\\bStampedLock\\b|\\bSemaphore\\b|\\bCountDownLatch\\b"
+              + "|\\bCyclicBarrier\\b|\\.wait\\(|\\.notify(?:All)?\\(|Collections\\.synchronized");
 
   private static List<Path> sources(Path root) throws IOException {
     if (!Files.isDirectory(root)) {
@@ -61,12 +71,16 @@ class RulesTest {
       List<Path> files = new ArrayList<>(sources(dir));
       files.addAll(sources(Path.of("src/test/java/handbook").resolve(own)));
       for (Path file : files) {
-        Matcher m = IMPORT.matcher(Files.readString(file));
+        String text = Files.readString(file);
+        Matcher m = EXAMPLE_REF.matcher(text);
         while (m.find()) {
-          String pkg = m.group(1);
-          if (!pkg.equals("common") && !pkg.equals(own)) {
-            violations.add(file + " imports handbook." + pkg);
+          if (!m.group(1).equals(own)) {
+            violations.add(file + " refers to handbook." + m.group(1));
           }
+        }
+        Matcher pkg = PACKAGE.matcher(text);
+        if (pkg.find() && !pkg.group(1).equals(own)) {
+          violations.add(file + " declares package handbook." + pkg.group(1) + " in " + own);
         }
       }
     }
@@ -79,8 +93,9 @@ class RulesTest {
     for (Path dir : exampleDirs()) {
       for (Path file : sources(dir)) {
         String text = Files.readString(file);
-        if (!text.contains("BLOCKING BASELINE") && LOCKING.matcher(text).find()) {
-          violations.add(file + " uses a lock or blocking class without a BLOCKING BASELINE label");
+        if (!BASELINE_MARKER.matcher(text).find() && LOCKING.matcher(text).find()) {
+          violations.add(
+              file + " uses a lock or blocking class without a 'BLOCKING BASELINE:' comment");
         }
       }
     }
@@ -89,10 +104,22 @@ class RulesTest {
 
   @Test
   void patternsRecogniseTheirTargets() {
-    // Guards the guard: an empty source tree must not make the two tests above pass vacuously.
     assertTrue(EXAMPLE_DIR.matcher("ex13_msqueue").matches());
     assertTrue(LOCKING.matcher("synchronized (x) {}").find());
     assertTrue(LOCKING.matcher("new ConcurrentHashMap<>()").find());
-    assertTrue(IMPORT.matcher("import handbook.ex02_spsc.Foo;").find());
+    assertTrue(LOCKING.matcher("new Semaphore(1)").find());
+    assertTrue(LOCKING.matcher("lock.wait(5)").find());
+    assertTrue(EXAMPLE_REF.matcher("import handbook.ex02_spsc.Foo;").find());
+    assertTrue(EXAMPLE_REF.matcher("var q = new handbook.ex11_treiber.Stack<>();").find());
+    assertTrue(BASELINE_MARKER.matcher("// BLOCKING BASELINE: a lock, for contrast").find());
+    assertFalse(BASELINE_MARKER.matcher("// compare with the BLOCKING BASELINE").find());
+    assertTrue(PACKAGE.matcher("package handbook.ex13_msqueue;").find());
+  }
+
+  @Test
+  void sourceTreeIsFoundSoTheRulesAreNotVacuous() {
+    // A wrong working directory would make both rules pass over zero files.
+    assertTrue(Files.isDirectory(MAIN), "run tests from the project root");
+    assertTrue(Files.isDirectory(Path.of("src/test/java/handbook/common")));
   }
 }

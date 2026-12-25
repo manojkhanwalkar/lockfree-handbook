@@ -31,7 +31,9 @@ elif [[ "$arg" == common ]]; then
   tests=("handbook/common/**"); pkgs=("handbook.common!handbook.common.structures")
 else
   name=""
-  for d in src/main/java/handbook/ex"${arg#ex}"*/; do
+  num="${arg#ex}"; num="${num%%_*}"
+  [[ "$num" =~ ^[0-9]+$ ]] && printf -v num '%02d' "$((10#$num))"
+  for d in src/main/java/handbook/ex"${num}"_*/; do
     [[ -d "$d" ]] && { name=$(basename "$d"); break; }
   done
   [[ -n "$name" ]] || { echo "no example matching '$arg'" >&2; exit 2; }

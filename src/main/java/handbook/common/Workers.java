@@ -19,6 +19,17 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class Workers {
   private Workers() {}
 
+  /**
+   * Thrown when the workers did not all finish in time; callers can tell it from a real failure.
+   */
+  public static final class TimeoutError extends AssertionError {
+    private static final long serialVersionUID = 1L;
+
+    TimeoutError(String message) {
+      super(message);
+    }
+  }
+
   /** The body each worker runs; may throw. */
   @FunctionalInterface
   public interface Body {
@@ -38,7 +49,8 @@ public final class Workers {
    * @param timeout the longest to wait for all of them
    * @param body the work each thread does
    * @return how long the run took, from release of the gate to the last thread finishing
-   * @throws AssertionError if the timeout expires or a worker throws
+   * @throws TimeoutError if the timeout expires
+   * @throws AssertionError if a worker throws
    */
   public static Duration run(int n, Duration timeout, Body body) {
     CountDownLatch ready = new CountDownLatch(n);
@@ -74,7 +86,7 @@ public final class Workers {
       go.countDown();
       if (!done.await(timeout.toNanos(), TimeUnit.NANOSECONDS)) {
         dumpStacks(threads);
-        throw new AssertionError("timed out after " + timeout + "; stacks dumped above");
+        throw new TimeoutError("timed out after " + timeout + "; stacks dumped above");
       }
       Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
       Throwable first = failure.get();

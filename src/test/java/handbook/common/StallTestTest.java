@@ -141,4 +141,32 @@ class StallTestTest {
       Thread.interrupted();
     }
   }
+
+  @Test
+  void victimThatDiesBeforeGateIsNamedNotTimedOut() {
+    StallTest.Gate gate = new StallTest.Gate("never", 1);
+    AssertionError e =
+        assertThrows(
+            AssertionError.class,
+            () ->
+                StallTest.othersFinish(
+                    gate,
+                    1,
+                    id -> {
+                      throw new IllegalStateException("early");
+                    },
+                    1,
+                    id -> {},
+                    Duration.ofMillis(300)));
+    assertTrue(e.getMessage().contains("failed before reaching"), e.getMessage());
+  }
+
+  @Test
+  void victimCountMustMatchTheGateQuota() {
+    StallTest.Gate gate = new StallTest.Gate("q", 2);
+    assertEquals(2, gate.maxFrozen());
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> StallTest.othersFinish(gate, 1, id -> {}, 1, id -> {}, TIMEOUT));
+  }
 }

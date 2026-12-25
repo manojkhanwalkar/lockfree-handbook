@@ -59,6 +59,11 @@ public final class StallTest {
       }
     }
 
+    /** Returns how many threads this gate freezes. */
+    public int maxFrozen() {
+      return maxFrozen;
+    }
+
     /** Waits until {@code maxFrozen} threads are frozen; returns false on timeout. */
     public boolean awaitFrozen(Duration timeout) throws InterruptedException {
       return frozen.await(timeout.toNanos(), TimeUnit.NANOSECONDS);
@@ -95,6 +100,10 @@ public final class StallTest {
       int others,
       Workers.Body otherBody,
       Duration timeout) {
+    if (victims != gate.maxFrozen()) {
+      throw new IllegalArgumentException(
+          "victims (" + victims + ") must equal the gate's quota (" + gate.maxFrozen() + ")");
+    }
     Thread[] frozenThreads = new Thread[victims];
     AtomicReference<Throwable> victimFailure = new AtomicReference<>();
     for (int i = 0; i < victims; i++) {
@@ -115,15 +124,18 @@ public final class StallTest {
     boolean finished;
     try {
       if (!gate.awaitFrozen(timeout)) {
-        throw new AssertionError("victims never reached the hook point");
+        // A victim that died before the gate explains the missing arrival better than a timeout.
+        Throwable early = victimFailure.get();
+        throw new AssertionError(
+            early != null
+                ? "a victim failed before reaching the hook point: " + early
+                : "victims never reached the hook point",
+            early);
       }
       try {
         Workers.run(others, timeout, id -> otherBody.run(victims + id));
         finished = true;
-      } catch (AssertionError e) {
-        if (e.getMessage() == null || !e.getMessage().startsWith("timed out")) {
-          throw e;
-        }
+      } catch (Workers.TimeoutError e) {
         finished = false;
       }
     } catch (InterruptedException e) {
@@ -141,12 +153,17 @@ public final class StallTest {
   }
 
   private static void joinAll(Thread[] threads, Duration timeout) {
+    // Clear a pending interrupt so every victim is still joined, then restore it.
+    boolean wasInterrupted = Thread.interrupted();
     for (Thread t : threads) {
       try {
         t.join(timeout);
       } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
+        wasInterrupted = true;
       }
+    }
+    if (wasInterrupted) {
+      Thread.currentThread().interrupt();
     }
   }
 }

@@ -11,3 +11,5 @@ out/
 *.log
 *.swp
 .env
+__pycache__/
+*.pyc

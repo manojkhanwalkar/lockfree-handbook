@@ -112,7 +112,7 @@ public final class LinChecker {
     }
     Random seeds = Config.random(label);
     for (int h = 0; h < histories; h++) {
-      long seed = seeds.nextLong();
+      long seed = seeds.nextLong(); // per-history seed; the base seed is what a replay needs
       History history = new History(threads);
       Function<Object, Object> object = structure.get();
       Workers.run(
@@ -127,7 +127,14 @@ public final class LinChecker {
           });
       if (!isLinearizable(history.calls(), model)) {
         throw new AssertionError(
-            "history " + h + " is not linearizable (run seed " + seed + "):\n" + show(history));
+            "history "
+                + h
+                + " of '"
+                + label
+                + "' is not linearizable (replay with -Dhandbook.seed="
+                + Config.seed()
+                + "):\n"
+                + show(history));
       }
     }
   }

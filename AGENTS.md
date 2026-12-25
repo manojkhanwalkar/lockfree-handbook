@@ -11,7 +11,7 @@
 Never load `spec/` whole, other examples' specs or code, or `target/`.
 
 ## Layout
-`src/main/java/handbook/{common,common/structures,exNN_name}`, tests mirror it. Docs: `docs/exNN_name.md` (guide), `docs/common.md`, `docs/testing.md`. An example imports only the JDK, `handbook.common` and its own package (`RulesTest` fails the build otherwise). No locks in algorithm code (blocking baselines carry a `BLOCKING BASELINE` comment).
+`src/main/java/handbook/{common,common/structures,exNN_name}`, tests mirror it. Docs: `docs/exNN_name.md` (guide), `docs/common.md`, `docs/testing.md`. An example imports only the JDK, `handbook.common` and its own package (`RulesTest` fails the build otherwise). No locks in algorithm code (blocking baselines carry a comment line starting `BLOCKING BASELINE:`).
 
 ## Testing: run only what changed
 Examples are independent, so never run the whole suite while iterating.

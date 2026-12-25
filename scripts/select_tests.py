@@ -28,6 +28,9 @@ FULL = (
     "checkstyle-suppressions.xml",
     ".github/workflows/ci.yml",
     "scripts/select_tests.py",
+    "scripts/coverage_check.py",
+    "scripts/test-example.sh",
+    "mvnw",
 )
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -71,19 +74,20 @@ def select(files, root):
     files = [f for f in files if f]
     if any(f == x or f.startswith(x) for f in files for x in FULL):
         return {"full": True, "common": True, "examples": example_names(root), "reason": "build or selection changed"}
+    existing = set(example_names(root))
     examples, common_changed, other_src = set(), set(), False
     run_common_tests = False
     for f in files:
         m = EXAMPLE.match(f)
         if m:
-            if f.startswith("src/"):
-                examples.add(m.group(1))
+            if f.startswith("src/") and m.group(1) in existing:
+                examples.add(m.group(1))  # a deleted example has no unit to run
             continue
         m = COMMON.match(f)
         if m:
             run_common_tests = True
-            if "/src/main/" in "/" + f:
-                common_changed.add(Path(m.group(1)).name)
+            # Test-side helpers (a shared model, say) count too: examples' tests may use them.
+            common_changed.add(Path(m.group(1)).name)
             continue
         if f.startswith("src/") and f != META_TEST:
             other_src = True  # for example RunAll: it touches every demo
@@ -122,9 +126,12 @@ def main(argv=None):
     ap.add_argument("files", nargs="*")
     a = ap.parse_args(argv)
     root = Path(a.root)
+    # -z: NUL-separated, so unusual file names are not quoted; --no-renames: a moved file lists
+    # both its old and its new path, so the example it left is tested too.
     files = a.files or subprocess.run(
-        ["git", "-C", str(root), "diff", "--name-only", f"{a.base}...HEAD"], capture_output=True, text=True, check=True
-    ).stdout.split("\n")
+        ["git", "-C", str(root), "diff", "--no-renames", "-z", "--name-only", f"{a.base}...HEAD"],
+        capture_output=True, text=True, check=True,
+    ).stdout.split("\0")
     sel = select(files, root)
     sel["units"] = units(sel)
     if a.format == "matrix":

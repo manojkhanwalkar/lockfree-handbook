@@ -43,7 +43,7 @@ The foundation is in place: the Maven build with Google Java Style gates, the sh
 ```
 ./mvnw -q verify                                            # build and every test (the 95% project gate)
 java -cp target/classes handbook.ex13_msqueue.Demo          # one example, no Maven
-java -cp target/classes handbook.RunAll                     # every demo in order, pass/fail summary
+java -cp target/classes handbook.RunAll                     # every demo in order, pass/fail summary (added with the capstone)
 scripts/test-example.sh 13                                  # only example 13's tests and its coverage
 scripts/test-example.sh changed                             # whatever your diff against origin/main affects
 ```

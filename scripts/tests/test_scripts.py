@@ -108,6 +108,18 @@ class SelectTests(unittest.TestCase):
             select_tests.main(["--root", str(self.root), J + "ex13_msqueue/Queue.java"])
         self.assertIn('"reason"', out.getvalue())
 
+    def test_deleted_example_selects_no_unit(self):
+        self.assertEqual(self.sel(J + "ex99_gone/Old.java")["examples"], [])
+
+    def test_test_side_common_helper_reaches_its_users(self):
+        root = tree({**FIXTURE, T + "common/QueueModel.java": "class QueueModel {}", T + "ex11_treiber/TTest.java": "class TTest { QueueModel m; }"})
+        s = select_tests.select([T + "common/QueueModel.java"], root)
+        self.assertEqual(s["examples"], ["ex11_treiber"])
+
+    def test_script_and_wrapper_changes_run_everything(self):
+        for f in ("scripts/coverage_check.py", "scripts/test-example.sh", "mvnw"):
+            self.assertTrue(self.sel(f)["full"], f)
+
     def test_no_examples_dir(self):
         s = select_tests.select(["pom.xml"], Path(tempfile.mkdtemp()))
         self.assertEqual(s["examples"], [])

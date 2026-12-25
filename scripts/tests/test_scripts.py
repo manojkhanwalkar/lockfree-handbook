@@ -1,0 +1,147 @@
+"""Tests for select_tests.py and coverage_check.py. Run: python3 -m unittest discover scripts/tests"""
+import io
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import coverage_check  # noqa: E402
+import select_tests  # noqa: E402
+
+
+def tree(files):
+    root = Path(tempfile.mkdtemp())
+    for rel, text in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+    return root
+
+
+J = "src/main/java/handbook/"
+T = "src/test/java/handbook/"
+FIXTURE = {
+    J + "common/Backoff.java": "class Backoff {}",
+    J + "common/Hook.java": "interface Hook {}",
+    J + "common/StallTest.java": "class StallTest { Hook h; }",
+    J + "common/structures/SpscRing.java": "class SpscRing {}",
+    J + "ex02_spsc/Demo.java": "class Demo { SpscRing r; }",
+    J + "ex11_treiber/Treiber.java": "class Treiber { Backoff b; }",
+    J + "ex13_msqueue/Queue.java": "class Queue { Hook h; }",
+    T + "ex13_msqueue/QueueTest.java": "class QueueTest { StallTest s; }",
+    J + "ex25_pipeline/Pipeline.java": "class Pipeline { SpscRing r; }",
+    T + "RulesTest.java": "class RulesTest {}",
+}
+
+
+class SelectTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tree(FIXTURE)
+
+    def sel(self, *files):
+        return select_tests.select(list(files), self.root)
+
+    def test_change_inside_one_example_selects_only_it(self):
+        s = self.sel(J + "ex11_treiber/Treiber.java")
+        self.assertEqual(s["examples"], ["ex11_treiber"])
+        self.assertFalse(s["common"])
+        self.assertFalse(s["full"])
+
+    def test_example_test_and_guide_changes(self):
+        self.assertEqual(self.sel(T + "ex13_msqueue/QueueTest.java")["examples"], ["ex13_msqueue"])
+        s = self.sel("docs/ex13_msqueue.md")
+        self.assertEqual(s["examples"], [])  # a guide needs no test run
+        self.assertFalse(s["common"])
+
+    def test_common_class_selects_common_and_only_its_users(self):
+        s = self.sel(J + "common/Backoff.java")
+        self.assertTrue(s["common"])
+        self.assertEqual(s["examples"], ["ex11_treiber"])
+
+    def test_common_change_reaches_users_through_another_common_class(self):
+        # Hook is used by StallTest, and ex13's test uses StallTest.
+        s = self.sel(J + "common/Hook.java")
+        self.assertEqual(s["examples"], ["ex13_msqueue"])
+
+    def test_structure_change_selects_every_example_using_it(self):
+        s = self.sel(J + "common/structures/SpscRing.java")
+        self.assertEqual(s["examples"], ["ex02_spsc", "ex25_pipeline"])
+
+    def test_common_test_change_runs_common_only(self):
+        s = self.sel(T + "common/BackoffTest.java")
+        self.assertTrue(s["common"])
+        self.assertEqual(s["examples"], [])
+
+    def test_build_and_selection_changes_run_everything(self):
+        for f in ("pom.xml", ".mvn/jvm.config", ".github/workflows/ci.yml", "scripts/select_tests.py"):
+            s = self.sel(f)
+            self.assertTrue(s["full"], f)
+            self.assertEqual(len(s["examples"]), 4)
+
+    def test_other_shared_source_runs_everything(self):
+        self.assertTrue(self.sel(J + "RunAll.java")["full"])
+        self.assertFalse(self.sel(T + "RulesTest.java")["full"])
+
+    def test_docs_only_change_selects_nothing(self):
+        s = self.sel("README.md", "spec/ex01_progress.md", ".github/CODEOWNERS", "")
+        self.assertEqual((s["full"], s["common"], s["examples"]), (False, False, []))
+
+    def test_matrix_units(self):
+        s = self.sel(J + "common/Backoff.java")
+        names = [u["unit"] for u in select_tests.units(s)]
+        self.assertEqual(names, ["common", "ex11_treiber"])
+        self.assertEqual(select_tests.units(s)[1]["test"], "handbook/ex11_treiber/**")
+
+    def test_cli_formats(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            select_tests.main(["--root", str(self.root), "--format", "patterns", J + "ex13_msqueue/Queue.java"])
+        self.assertEqual(out.getvalue().strip(), "handbook/ex13_msqueue/**")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            select_tests.main(["--root", str(self.root), "--format", "matrix", J + "ex13_msqueue/Queue.java"])
+        self.assertIn('"unit": "ex13_msqueue"', out.getvalue())
+        out = io.StringIO()
+        with redirect_stdout(out):
+            select_tests.main(["--root", str(self.root), J + "ex13_msqueue/Queue.java"])
+        self.assertIn('"reason"', out.getvalue())
+
+    def test_no_examples_dir(self):
+        s = select_tests.select(["pom.xml"], Path(tempfile.mkdtemp()))
+        self.assertEqual(s["examples"], [])
+
+
+class CoverageCheck(unittest.TestCase):
+    def csv(self, rows):
+        d = Path(tempfile.mkdtemp()) / "jacoco.csv"
+        d.write_text("GROUP,PACKAGE,CLASS,LINE_MISSED,LINE_COVERED\n" + "\n".join(f"g,{p},C,{m},{c}" for p, m, c in rows))
+        return str(d)
+
+    def run_check(self, rows, minimum, prefixes):
+        with redirect_stdout(io.StringIO()):
+            return coverage_check.check(self.csv(rows), minimum, prefixes)
+
+    def test_passes_at_threshold_and_fails_below(self):
+        rows = [("handbook.ex01_progress", 5, 95)]
+        self.assertTrue(self.run_check(rows, 0.95, ["handbook.ex01_progress"]))
+        self.assertFalse(self.run_check([("handbook.ex01_progress", 6, 94)], 0.95, ["handbook.ex01_progress"]))
+
+    def test_other_packages_do_not_count_and_missing_package_fails(self):
+        rows = [("handbook.ex01_progress", 0, 10), ("handbook.ex02_spsc", 90, 10)]
+        self.assertTrue(self.run_check(rows, 0.95, ["handbook.ex01_progress"]))
+        self.assertFalse(self.run_check(rows, 0.95, ["handbook.ex03_registers"]))
+
+    def test_exclusion_of_structures_from_common(self):
+        rows = [("handbook.common", 0, 50), ("handbook.common.structures", 50, 0)]
+        self.assertTrue(self.run_check(rows, 0.95, ["handbook.common!handbook.common.structures"]))
+        self.assertFalse(self.run_check(rows, 0.95, ["handbook.common"]))
+
+    def test_prefix_does_not_match_sibling_names(self):
+        rows = [("handbook.ex1_a", 100, 0), ("handbook.ex1", 0, 10)]
+        self.assertTrue(self.run_check(rows, 0.95, ["handbook.ex1"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 class TreiberStackTest {
@@ -58,7 +59,7 @@ class TreiberStackTest {
 
   /** Builds a stack whose hook runs {@code action} on the first hook call only. */
   private static TreiberStack<Integer> stackWithOneInterference(
-      AtomicInteger calls, java.util.function.Consumer<TreiberStack<Integer>> action) {
+      AtomicInteger calls, Consumer<TreiberStack<Integer>> action) {
     @SuppressWarnings("unchecked")
     TreiberStack<Integer>[] self = new TreiberStack[1];
     Hook hook =
@@ -69,6 +70,11 @@ class TreiberStackTest {
         };
     self[0] = new TreiberStack<>(hook);
     return self[0];
+  }
+
+  @Test
+  void nullHookIsRejectedAtConstruction() {
+    assertThrows(NullPointerException.class, () -> new TreiberStack<Integer>(null));
   }
 
   @Test

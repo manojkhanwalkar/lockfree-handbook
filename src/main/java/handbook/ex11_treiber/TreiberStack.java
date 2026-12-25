@@ -2,6 +2,7 @@ package handbook.ex11_treiber;
 
 import handbook.common.Backoff;
 import handbook.common.Hook;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -64,7 +65,7 @@ public final class TreiberStack<T> {
    * @param hook the pause points, usually a stall-test gate
    */
   public TreiberStack(Hook hook) {
-    this.hook = hook;
+    this.hook = Objects.requireNonNull(hook, "hook");
   }
 
   /**
@@ -134,9 +135,9 @@ public final class TreiberStack<T> {
       // Test hook: a stall test may freeze us between reading and publishing.
       hook.at("pop.beforeCas");
 
-      // Step 4: unlink the node, but only if top is still the one we read. If another thread
-      // popped it (and perhaps pushed it back), the identity check still holds because GC never
-      // reuses a live node, so below is still correct.
+      // Step 4: unlink the node, but only if top is still the one we read. A popped node never
+      // returns to the stack (push always allocates a fresh node, and GC cannot reuse one we still
+      // hold), so if top still equals seen, nothing below it changed and below is still correct.
       // LINEARIZATION POINT: when this CAS succeeds the value has left the stack.
       if (top.compareAndSet(seen, below)) {
         return seen.value;

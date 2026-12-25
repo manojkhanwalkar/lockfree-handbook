@@ -26,27 +26,40 @@ From `handbook.common` it uses `Hook` (pause points for stall tests) and `Backof
 
 ## 5. Code walkthrough
 
-**Push** (`TreiberStack.push`):
+**Push** (`TreiberStack.push`, comments trimmed):
 
 ```java
-Node<T> seen = top.get();                 // 1. copy the current top
-Node<T> node = new Node<>(value, seen);   // 2. build the node privately
-hook.at("push.beforeCas");                // test pause point
-if (top.compareAndSet(seen, node)) {      // 3. publish if top is unchanged
-  return;                                 //    LINEARIZATION POINT
+while (true) {
+  Node<T> seen = top.get();                 // 1. copy the current top
+  Node<T> node = new Node<>(value, seen);   // 2. build the node privately
+  hook.at("push.beforeCas");                // test pause point
+  // LINEARIZATION POINT: when this CAS succeeds the value is on the stack.
+  if (top.compareAndSet(seen, node)) {      // 3. publish if top is unchanged
+    return;
+  }
+  if (backoff == null) {                    // CAS failed: ease off, retry
+    backoff = new Backoff();
+  }
+  backoff.backoff();
 }
-backoff.backoff();                        // CAS failed: ease off, retry
 ```
 
-**Pop** (`TreiberStack.pop`):
+**Pop** (`TreiberStack.pop`, comments trimmed):
 
 ```java
-Node<T> seen = top.get();
-if (seen == null) return null;            // empty: linearizes at this read
-Node<T> below = seen.next;                // immutable, so safe to read
-hook.at("pop.beforeCas");
-if (top.compareAndSet(seen, below)) {     // LINEARIZATION POINT
-  return seen.value;
+while (true) {
+  Node<T> seen = top.get();
+  // LINEARIZATION POINT (empty case): the read above saw null.
+  if (seen == null) {
+    return null;
+  }
+  Node<T> below = seen.next;                // immutable, so safe to read
+  hook.at("pop.beforeCas");
+  // LINEARIZATION POINT: when this CAS succeeds the value has left the stack.
+  if (top.compareAndSet(seen, below)) {
+    return seen.value;
+  }
+  // CAS failed: back off and retry (same lazy Backoff as push)
 }
 ```
 
@@ -107,7 +120,7 @@ Sample output (throughput and counts vary):
   pops: 1, 99, then null
 handbook.seed=-7365726750930486818 (replay with -Dhandbook.seed=-7365726750930486818)
 == Scenario 2: mixed load, 8 threads, seed -7365726750930486818
-treiber push/pop: 1,055,413 ops/s (indicative only, not a benchmark)
+treiber push/pop: 931,187 ops/s (indicative only, not a benchmark)
   popped during run: 79803, left on stack: 80197
 OK
 ```

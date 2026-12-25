@@ -91,7 +91,8 @@ public final class Demo {
             }
           }
         });
-    watch.report("treiber push/pop", (long) threads * perThread * 2);
+    // One push per loop, plus a pop only when the coin came up heads: count what really ran.
+    watch.report("treiber push/pop", (long) threads * perThread + popped.size());
     List<Integer> leftover = new ArrayList<>();
     for (Integer v; (v = stack.pop()) != null; ) {
       leftover.add(v);

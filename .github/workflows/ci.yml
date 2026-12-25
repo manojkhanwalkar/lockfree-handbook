@@ -21,7 +21,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
-  JAVA_VERSION: "21"
+  # Error Prone 2.53 needs a recent javac, so CI builds on 26; the code is compiled for release 21
+  # (maven.compiler.release), so it stays valid Java 21.
+  JAVA_VERSION: "26"
 
 jobs:
   plan:

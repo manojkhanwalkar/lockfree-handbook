@@ -30,7 +30,10 @@ if [[ "$arg" == changed ]]; then
 elif [[ "$arg" == common ]]; then
   tests=("handbook/common/**"); pkgs=("handbook.common!handbook.common.structures")
 else
-  name=$(cd src/main/java/handbook && ls -d "ex${arg#ex}"* 2>/dev/null | head -1 || true)
+  name=""
+  for d in src/main/java/handbook/ex"${arg#ex}"*/; do
+    [[ -d "$d" ]] && { name=$(basename "$d"); break; }
+  done
   [[ -n "$name" ]] || { echo "no example matching '$arg'" >&2; exit 2; }
   tests=("handbook/$name/**"); pkgs=("handbook.$name")
 fi

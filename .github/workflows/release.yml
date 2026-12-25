@@ -1,0 +1,36 @@
+# Publish a GitHub release when a version tag is pushed: runs the whole suite first, then attaches
+# the jar and the guides. Tag with: git tag v1.0.0 && git push origin v1.0.0
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "26"
+          cache: maven
+      - name: Build and run every test
+        run: ./mvnw -B -ntp verify
+      - name: Bundle the guides
+        run: zip -r handbook-guides.zip README.md docs
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" target/lockfree-handbook-*.jar handbook-guides.zip --title "$TAG" --generate-notes

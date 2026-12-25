@@ -1,0 +1,6 @@
+# Their review is requested on every PR that touches these paths. Branch protection can require it
+# once the repository has a second maintainer (GitHub does not let authors approve their own PRs).
+*              @manojkhanwalkar
+/.github/      @manojkhanwalkar
+/scripts/      @manojkhanwalkar
+/pom.xml       @manojkhanwalkar

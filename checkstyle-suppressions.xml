@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<!DOCTYPE suppressions PUBLIC
+    "-//Checkstyle//DTD SuppressionFilter Configuration 1.2//EN"
+    "https://checkstyle.org/dtds/suppressions_1_2.dtd">
+<!-- Picked up by google_checks.xml (default file name, optional).
+     Reason: the spec names every example package exNN_name (for example ex13_msqueue) so that the
+     packages sort in reading order; google_checks forbids underscores in package names.
+     Nothing else is suppressed. -->
+<suppressions>
+  <suppress checks="PackageName" files=".*[\\/]handbook[\\/]ex\d\d_[a-z_0-9]+[\\/].*\.java"/>
+</suppressions>

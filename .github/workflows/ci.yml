@@ -1,0 +1,175 @@
+# Build and test. The 25 examples are independent (RulesTest enforces it), so a pull request runs
+# only the examples its diff can affect, one parallel job each, plus the style gates and the cheap
+# structural test on every change. The whole suite with the 95% project coverage gate runs when the
+# build itself changed, on every push to main, nightly and on demand.
+# Actions are pinned to commit SHAs (tag in the trailing comment). Dependabot keeps them current.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # Tests run on 26 (Error Prone prefers a recent javac); the code is compiled for release 21, and
+  # the style job also builds on JDK 21 itself.
+  JAVA_VERSION: "26"
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.sel.outputs.full }}
+      matrix: ${{ steps.sel.outputs.matrix }}
+      has_units: ${{ steps.sel.outputs.has_units }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: sel
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            # main, nightly and manual runs always run everything.
+            echo "full=true" >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"
+            echo "has_units=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 scripts/select_tests.py --base "$BASE_SHA" | tee /tmp/selection.json
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          s = json.load(open("/tmp/selection.json"))
+          print("full=" + str(s["full"]).lower())
+          print("matrix=" + json.dumps({"include": s["units"]}))
+          print("has_units=" + str(bool(s["units"]) and not s["full"]).lower())
+          PY
+
+  # Always runs: Spotless, Checkstyle, Error Prone, the structural RulesTest (no example imports
+  # another, no locks in algorithm code), and the script tests. Seconds, not minutes.
+  static:
+    name: Style and structure (Java ${{ matrix.java }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 26 is the build JDK; 21 is the minimum the README promises, so it must keep compiling.
+        java: ["26", "21"]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Script tests and shellcheck
+        run: |
+          python3 -m unittest discover scripts/tests
+          shellcheck scripts/*.sh
+      - name: Format, style, Error Prone and RulesTest
+        run: ./mvnw -B -ntp verify -Dtest=RulesTest -Dcoverage.minimum=0 -Djacoco.skip=true
+
+  # One parallel job per selected unit (an example, or the shared harness). Skipped when everything
+  # runs in the full job instead.
+  test:
+    name: Test ${{ matrix.unit }}
+    needs: plan
+    if: needs.plan.outputs.has_units == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Tests for ${{ matrix.unit }}
+        run: >
+          ./mvnw -B -ntp verify
+          -Dspotless.check.skip=true -Dcheckstyle.skip=true -Dcoverage.minimum=0
+          -Dtest='${{ matrix.test }}'
+      # The 95% target applies to this unit's own package; the whole-project figure comes from the
+      # full job on main.
+      - name: Coverage for ${{ matrix.unit }} (target 95%)
+        run: python3 scripts/coverage_check.py target/site/jacoco/jacoco.csv 0.95 '${{ matrix.pkg }}'
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: test-reports-${{ matrix.unit }}
+          path: target/surefire-reports/
+          retention-days: 7
+
+  full:
+    name: Full suite
+    needs: plan
+    if: needs.plan.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      # verify = format, Checkstyle, Error Prone, every test, and the 95% whole-project line gate.
+      - name: Build, all tests, 95% coverage gate
+        run: ./mvnw -B -ntp verify
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-full
+          path: target/site/jacoco/
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: test-reports-full
+          path: target/surefire-reports/
+          retention-days: 7
+
+  # The one required status check. It passes when every job that ran passed; jobs skipped because
+  # the plan did not need them count as passes. Branch protection requires only this name.
+  build:
+    name: Build & test
+    needs: [plan, static, test, full]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check results
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if echo "$RESULTS" | grep -qE '"(failure|cancelled)"'; then exit 1; fi

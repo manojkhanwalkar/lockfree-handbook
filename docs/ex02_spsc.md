@@ -101,6 +101,7 @@ Sample output (your numbers will differ):
 
 ```
 handbook.seed=-976454397947332269 (replay with -Dhandbook.seed=-976454397947332269)
+Seed -976454397947332269 (replay with -Dhandbook.seed)
 VOLATILE ring: 1,084,770 ops/s (indicative only, not a benchmark)
 VOLATILE: 5000000 items, out of order 0, ok
 ACQUIRE_RELEASE ring: 2,490,166 ops/s (indicative only, not a benchmark)

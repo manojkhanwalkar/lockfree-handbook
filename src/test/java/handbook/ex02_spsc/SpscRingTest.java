@@ -216,6 +216,16 @@ class SpscRingTest {
     assertEquals(2, ring.poll());
   }
 
+  /** The right pairing: one thread produces, a different thread consumes; both are accepted. */
+  @ParameterizedTest
+  @EnumSource(Ordering.class)
+  void distinctProducerAndConsumerThreadsAreAccepted(Ordering ordering) {
+    SpscRing<Integer> ring = new SpscRing<>(8, ordering, true);
+    assertTrue(ring.offer(1), "this thread is the producer");
+    runOnOtherThread(() -> assertEquals(1, ring.poll()));
+    assertThrows(IllegalStateException.class, ring::poll, "the other thread owns consuming");
+  }
+
   @Test
   void checkingOffDoesNotRestrictThreads() throws InterruptedException {
     SpscRing<Integer> ring = new SpscRing<>(8, Ordering.VOLATILE);

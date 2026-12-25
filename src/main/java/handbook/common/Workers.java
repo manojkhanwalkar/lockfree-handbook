@@ -100,6 +100,7 @@ public final class Workers {
     }
   }
 
+  /** Prints the stack of each worker thread to stderr, to show where a timed-out run is stuck. */
   private static void dumpStacks(List<Thread> threads) {
     for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
       if (threads.contains(e.getKey())) {

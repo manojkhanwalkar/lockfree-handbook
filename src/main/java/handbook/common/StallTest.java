@@ -152,6 +152,7 @@ public final class StallTest {
     return finished;
   }
 
+  /** Joins every thread, still joining all of them if the caller is interrupted meanwhile. */
   private static void joinAll(Thread[] threads, Duration timeout) {
     // Clear a pending interrupt so every victim is still joined, then restore it.
     boolean wasInterrupted = Thread.interrupted();

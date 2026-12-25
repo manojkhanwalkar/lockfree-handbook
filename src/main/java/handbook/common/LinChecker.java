@@ -50,6 +50,11 @@ public final class LinChecker {
     return search(calls, model, all, model.init(), new HashSet<>());
   }
 
+  /**
+   * Tries to order the {@code remaining} calls (a bit mask over {@code calls}) legally, starting
+   * from {@code state}. Depth-first: pick any call that may go first, apply it to the model, and
+   * recurse; {@code failed} remembers (remaining, state) pairs already shown to have no solution.
+   */
   private static <S> boolean search(
       List<Call> calls, Model<S> model, long remaining, S state, Set<Memo<S>> failed) {
     if (remaining == 0) {
@@ -85,6 +90,7 @@ public final class LinChecker {
     return true;
   }
 
+  /** Key for the failure memo: the set of calls left and the model state they start from. */
   private record Memo<S>(long remaining, S state) {}
 
   /**
@@ -139,6 +145,7 @@ public final class LinChecker {
     }
   }
 
+  /** Formats a history one call per line, for the failure message. */
   private static String show(History history) {
     StringBuilder sb = new StringBuilder();
     for (Call c : history.calls()) {

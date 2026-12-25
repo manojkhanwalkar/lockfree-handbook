@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.opentest4j.AssertionFailedError;
 
 /** Tests for {@link SpscRing}: sequential rules first, then concurrent invariants. */
 class SpscRingTest {
@@ -161,26 +162,79 @@ class SpscRingTest {
     }
   }
 
-  /** Runs the body on a fresh thread and rethrows whatever it threw, as the same type. */
-  private static void runOnOtherThread(Runnable body) {
+  /**
+   * Runs the body on a fresh thread and rethrows whatever it threw: runtime exceptions and errors
+   * (including assertion failures) as the same object, anything else wrapped. Fails if the body is
+   * still running after the timeout.
+   */
+  static void runOnOtherThread(Runnable body) {
+    runOnOtherThread(body, TIMEOUT);
+  }
+
+  private static void runOnOtherThread(Runnable body, Duration timeout) {
     AtomicReference<Throwable> failure = new AtomicReference<>();
     Thread thread =
         new Thread(() -> {
           try {
             body.run();
-          } catch (RuntimeException e) {
-            failure.set(e);
+          } catch (Throwable t) {
+            failure.set(t);
           }
         });
+    thread.setDaemon(true);
     thread.start();
     try {
-      thread.join(TIMEOUT.toMillis());
+      thread.join(timeout.toMillis());
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new AssertionError(e);
     }
-    if (failure.get() instanceof RuntimeException e) {
+    if (thread.isAlive()) {
+      thread.interrupt();
+      throw new AssertionError("other thread still running after " + timeout);
+    }
+    Throwable t = failure.get();
+    if (t instanceof RuntimeException e) {
       throw e;
     }
+    if (t instanceof Error e) {
+      throw e;
+    }
+    if (t != null) {
+      throw new AssertionError(t);
+    }
+  }
+
+  @Test
+  void helperPropagatesAssertionFailuresFromTheOtherThread() {
+    assertThrows(
+        AssertionFailedError.class, () -> runOnOtherThread(() -> assertEquals(1, 2, "boom")));
+  }
+
+  @Test
+  void helperPropagatesRuntimeExceptions() {
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            runOnOtherThread(() -> {
+              throw new IllegalStateException("x");
+            }));
+  }
+
+  @Test
+  void helperFailsWhenTheOtherThreadHangs() throws InterruptedException {
+    java.util.concurrent.CountDownLatch never = new java.util.concurrent.CountDownLatch(1);
+    assertThrows(
+        AssertionError.class,
+        () ->
+            runOnOtherThread(
+                () -> {
+                  try {
+                    never.await();
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                  }
+                },
+                Duration.ofMillis(100)));
   }
 }

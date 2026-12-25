@@ -37,15 +37,26 @@ this.mask = capacity - 1;
 **`offer`.**
 
 ```java
-long t = tail;                                   // our own index: plain read
+long t = tail;
+// ...
 long h = acquireRelease ? (long) HEAD.getAcquire(this) : (long) HEAD.getVolatile(this);
+// ...
 if (t - h >= slots.length) {
-  return false;                                  // full
+  // ...
+  return false;
 }
-slots[(int) (t & mask)] = item;                  // plain store of the item
-TAIL.setRelease(this, t + 1);                    // publish (setVolatile in the volatile flavour)
+// ...
+slots[(int) (t & mask)] = item;
+// ...
+if (acquireRelease) {
+  TAIL.setRelease(this, t + 1);
+} else {
+  TAIL.setVolatile(this, t + 1);
+}
 return true;
 ```
+
+(Comments in the source are trimmed to `// ...`: `t` is our own index, read plainly; `h` is the consumer's index; the slot store is a plain write; the `tail` write is the publish.)
 
 1. Read our own `tail`. We are its only writer, so a plain read is enough.
 2. Read the consumer's `head` to see how many items are inside: `tail - head`. If that equals the capacity, return `false`. The caller chooses what to do (spin, drop, back off).
@@ -128,5 +139,5 @@ The closest JDK class is `ConcurrentLinkedQueue` (unbounded, many producers and 
 ## 11. Try it yourself
 
 1. Swap the order of the two lines in `offer` (publish `tail`, then store the item) and run the tests. Which one catches it, and how often?
-2. Change `Ordering.ACQUIRE_RELEASE` to plain reads and writes of the indices. Run the payload test (`itemFieldsAreVisibleToTheConsumer`) many times. Does it fail on your machine? (On x86 it may not; on ARM it is likelier. Absence of a failure is not proof.)
+2. Change `Ordering.ACQUIRE_RELEASE` to plain reads and writes of the indices. Run the payload test (`itemFieldsAreVisibleToTheConsumer`) many times. Does it fail on your machine? (On x86 it may not: replacing the release write of `tail` and the acquire read with plain accesses was not caught on the author's x86 machine in three runs. On ARM it is likelier. Absence of a failure is not proof.)
 3. Make the producer cache the last `head` it read and only re-read it when the ring looks full. Why is that still correct?

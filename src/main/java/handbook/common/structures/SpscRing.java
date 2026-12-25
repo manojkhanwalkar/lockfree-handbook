@@ -28,7 +28,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>Two memory-ordering flavours are offered, chosen by {@link Ordering}:
  *
  * <ul>
- *   <li>{@link Ordering#VOLATILE}: every access to an index is a volatile read or write.
+ *   <li>{@link Ordering#VOLATILE}: the owner reads its own index plainly, publishes it with a
+ *       volatile write, and reads the other side's index with a volatile read.
  *   <li>{@link Ordering#ACQUIRE_RELEASE}: the owner reads its own index plainly, publishes it with
  *       a release write, and reads the other side's index with an acquire read. This is the weakest
  *       ordering that is still correct, and the only place in the handbook that uses it.
@@ -44,7 +45,7 @@ public final class SpscRing<T> {
 
   /** The memory-ordering flavour of the index accesses. */
   public enum Ordering {
-    /** Volatile reads and writes of both indices. */
+    /** Volatile write of the owner's index and volatile read of the other side's index. */
     VOLATILE,
     /** Release writes and acquire reads, with plain reads of the owner's own index. */
     ACQUIRE_RELEASE
@@ -83,14 +84,14 @@ public final class SpscRing<T> {
    * by the producer to learn whether there is room. Accessed only through the VarHandle or by the
    * consumer's plain read of its own value.
    */
-  @SuppressWarnings("unused") // accessed through HEAD
+  @SuppressWarnings("unused") // written through HEAD; plain reads by the owner only
   private long head;
 
   /**
    * Count of items ever offered. Written only by the producer (through {@link #TAIL}); read by the
    * consumer to learn whether there is anything to take.
    */
-  @SuppressWarnings("unused") // accessed through TAIL
+  @SuppressWarnings("unused") // written through TAIL; plain reads by the owner only
   private long tail;
 
   /**
@@ -181,7 +182,7 @@ public final class SpscRing<T> {
    * @return the oldest item, or {@code null} if the ring was empty
    * @throws IllegalStateException in {@code checkOwners} mode, if called from a second thread
    */
-  @SuppressWarnings("unchecked")
+  @SuppressWarnings("unchecked") // slots holds only T, written by offer(T)
   public T poll() {
     if (guard != null) {
       guard.checkConsumer();

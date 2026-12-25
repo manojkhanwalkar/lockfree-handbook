@@ -1,11 +1,13 @@
 package handbook.ex02_spsc;
 
+import handbook.common.Backoff;
 import handbook.common.Config;
 import handbook.common.Stopwatch;
 import handbook.common.Workers;
 import handbook.common.structures.SpscRing;
 import handbook.common.structures.SpscRing.Ordering;
 import java.time.Duration;
+import java.util.function.IntConsumer;
 
 /**
  * Moves five million items through a ring in each memory-ordering flavour and shows what happens
@@ -25,8 +27,13 @@ public final class Demo {
    * @param args ignored
    */
   public static void main(String[] args) {
-    if (!run()) {
-      System.exit(1);
+    finish(run(), System::exit);
+  }
+
+  /** Calls {@code exit} with status 1 if the demo failed; does nothing on success. */
+  static void finish(boolean ok, IntConsumer exit) {
+    if (!ok) {
+      exit.accept(1);
     }
   }
 
@@ -59,22 +66,27 @@ public final class Demo {
     Stopwatch watch = new Stopwatch();
     Workers.run(
         2,
-        Duration.ofSeconds(30),
+        Duration.ofSeconds(10),
         id -> {
           if (id == 0) {
+            Backoff backoff = new Backoff();
             for (int i = 0; i < ITEMS; i++) {
-              // A full ring means "try again soon", so spin politely until there is room.
+              // A full ring means "try again soon", so back off (spin, then park) until there is
+              // room.
               while (!ring.offer(i)) {
-                Thread.onSpinWait();
+                backoff.backoff();
               }
+              backoff.reset();
             }
           } else {
+            Backoff backoff = new Backoff();
             for (int expected = 0; expected < ITEMS; expected++) {
               Integer got;
-              // An empty ring means "nothing yet", so spin until the producer publishes.
+              // An empty ring means "nothing yet", so back off until the producer publishes.
               while ((got = ring.poll()) == null) {
-                Thread.onSpinWait();
+                backoff.backoff();
               }
+              backoff.reset();
               outOfOrder[0] += got == expected ? 0 : 1;
               sum[0] += got;
             }
@@ -109,7 +121,7 @@ public final class Demo {
   }
 
   /** Returns false if assertion mode rejected this thread as a second producer. */
-  private static boolean offerAccepted(SpscRing<Integer> ring) {
+  static boolean offerAccepted(SpscRing<Integer> ring) {
     try {
       return ring.offer(2);
     } catch (IllegalStateException e) {

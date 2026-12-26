@@ -44,6 +44,41 @@ class HazardDomainTest {
   }
 
   @Test
+  void everyIdTakingMethodChecksTheThreadId() {
+    HazardDomain<Object> d = domain(2, 1);
+    for (int bad : new int[] {2, -1}) {
+      assertThrows(IllegalArgumentException.class, () -> d.retire(bad, new Object()));
+      assertThrows(IllegalArgumentException.class, () -> d.retired(bad));
+      assertThrows(IllegalArgumentException.class, () -> d.maxRetired(bad));
+      assertThrows(IllegalArgumentException.class, () -> d.scans(bad));
+    }
+    var stack = new HazardStack(2);
+    assertThrows(IllegalArgumentException.class, () -> stack.push(2, 1));
+    assertThrows(IllegalArgumentException.class, () -> stack.push(-1, 1));
+  }
+
+  /** Retiring one published node over and over would write past the list into the next region. */
+  @Test
+  void retiringAPublishedNodeTwiceThrowsInsteadOfOverflowingTheList() {
+    HazardDomain<Object> d = domain(2, 1); // threshold 4
+    Object held = new Object();
+    d.protect(0, 0, new AtomicReference<>(held));
+    Object other = new Object();
+    d.retire(1, other);
+    assertThrows(
+        IllegalStateException.class,
+        () -> {
+          for (int i = 0; i < 40; i++) {
+            d.retire(0, held);
+          }
+        });
+    assertTrue(d.retired(0) <= d.scanThreshold());
+    assertTrue(d.maxRetired(0) <= d.scanThreshold());
+    assertTrue(d.holds(other), "thread 1's list was overwritten");
+    assertEquals(1, d.retired(1));
+  }
+
+  @Test
   void protectReturnsTheNodeOrNullForAnEmptySource() {
     HazardDomain<Object> d = domain(1, 1);
     var source = new AtomicReference<>();

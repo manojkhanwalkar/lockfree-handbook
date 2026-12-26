@@ -123,11 +123,25 @@ public class HazardDomain<N> {
     return (me * slotsPerThread + slot + 1) * STRIDE;
   }
 
+  /**
+   * Rejects a thread id outside {@code 0..threads-1}.
+   *
+   * @param me the id to check
+   * @throws IllegalArgumentException if the id is out of range
+   */
+  void checkThread(int me) {
+    if (me < 0 || me >= threads) {
+      throw new IllegalArgumentException("bad thread id " + me);
+    }
+  }
+
   private int statIndex(int me, int field) {
+    checkThread(me);
     return (me + 1) * STRIDE + field;
   }
 
   private int listBase(int me) {
+    checkThread(me);
     return STRIDE + me * (threshold + STRIDE);
   }
 
@@ -185,9 +199,10 @@ public class HazardDomain<N> {
   /**
    * Releases a hazard slot: the node it held may now be recycled by the next scan.
    *
-   * <p>Progress: wait-free, one release store. Linearization point: that store. A release store
-   * suffices because every use of the node precedes it in program order, and a scan's volatile read
-   * of the cleared slot orders those uses before the node is recycled.
+   * <p>Progress: wait-free, one release store. No linearization point: the store changes only the
+   * caller's own slot, which no operation's result depends on. A release store suffices because
+   * every use of the node precedes it in program order, and a scan's volatile read of the cleared
+   * slot orders those uses before the node is recycled.
    *
    * @param me the calling thread's id
    * @param slot the slot to clear
@@ -200,18 +215,27 @@ public class HazardDomain<N> {
    * Hands over a node the caller has just unlinked. It goes on the caller's private retired list;
    * when the list reaches {@link #scanThreshold()} nodes a scan recycles the unprotected ones.
    *
-   * <p>Progress: wait-free, at most one scan of {@code H} slot reads and at most {@code 2H} list
-   * checks, independent of other threads. Linearization point: none needed, since retiring is
-   * thread-private; the node is unreachable for new readers from the caller's unlinking CAS on.
+   * <p>Progress: wait-free if the {@link Recycler} is (it runs inside the scan): at most one scan
+   * of {@code H} slot reads and at most {@code 2H} list checks, independent of other threads.
+   * Linearization point: none needed, since retiring is thread-private; the node is unreachable for
+   * new readers from the caller's unlinking CAS on.
    *
    * @param me the calling thread's id
    * @param node a node that is no longer reachable from the shared structure; retired once only
    * @throws NullPointerException if {@code node} is null
+   * @throws IllegalArgumentException if {@code me} is not a thread id of this domain
+   * @throws IllegalStateException if the list is already full after a scan, which only happens when
+   *     a node was retired twice while published; the list would write into the next thread's
+   *     region
    */
   public void retire(int me, N node) {
     Objects.requireNonNull(node, "node");
     int base = listBase(me);
     int size = (int) stats.getPlain(statIndex(me, SIZE));
+    if (size >= threshold) {
+      throw new IllegalStateException(
+          "retired list full after a scan: a node was retired twice while published");
+    }
     lists[base + size] = node;
     size++;
     stats.setRelease(statIndex(me, SIZE), size);
@@ -226,10 +250,11 @@ public class HazardDomain<N> {
   /**
    * Recycles every node on {@code me}'s retired list that no hazard slot holds.
    *
-   * <p>Progress: wait-free: {@code H} slot reads, then one membership test per listed node. No loop
-   * waits for another thread. Linearization point: none; a scan only reads slots (each volatile
-   * read is where it sees that slot) and edits private data. A node published after the scan read
-   * its slot is safe to miss: its publisher re-reads the pointer and sees the node unlinked.
+   * <p>Progress: wait-free if the {@link Recycler} is: {@code H} slot reads, then one membership
+   * test per listed node. No loop waits for another thread. Linearization point: none; a scan only
+   * reads slots (each volatile read is where it sees that slot) and edits private data. A node
+   * published after the scan read its slot is safe to miss: its publisher re-reads the pointer and
+   * sees the node unlinked.
    */
   @SuppressWarnings("unchecked")
   private void scan(int me) {

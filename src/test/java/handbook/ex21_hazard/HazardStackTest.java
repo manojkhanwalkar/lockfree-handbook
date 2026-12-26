@@ -18,7 +18,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -132,12 +131,149 @@ class HazardStackTest {
   }
 
   /**
-   * Even the broken domain returns a good value from pop, because the CAS fails; peek has no CAS.
+   * Without ABA, the CAS masks the broken domain in {@code pop}: the victim reads the recycled node
+   * (value POISON, next null), but the top has moved on, so its CAS fails and it retries. {@code
+   * peek} has no CAS, which is why the main schedule uses it. See the next test for the schedule in
+   * which the CAS does not help.
    */
   @Test
-  void brokenDomainIsMaskedInPopByTheCasButNotInPeek() {
+  void brokenDomainIsMaskedInPopByTheCasOnlyWhenThereIsNoAba() {
     var outcome = timed(() -> Schedule.run(BrokenHazardDomain::new, true, line -> {}));
     assertEquals(2L, outcome.victimResult(), "the stale CAS fails and pop retries");
+  }
+
+  /** What the ABA schedule produced. */
+  private record Aba(Long victimResult, boolean nodeBackOnTop, List<Long> left) {}
+
+  private static Hook victimOnly(StallTest.Gate gate) {
+    return point -> {
+      if (Thread.currentThread().getName().equals("victim")) {
+        gate.at(point);
+      }
+    };
+  }
+
+  /**
+   * The victim's {@code pop} is frozen before it publishes node A (value 6); the rival pops four
+   * values, so its scan recycles A; the victim resumes and is frozen again before its CAS; the
+   * rival pushes four values, and the per-thread LIFO free list puts A back on top. The CAS
+   * compares only the address, so on the broken domain it succeeds with A's recycled fields.
+   */
+  private static Aba abaSchedule(HazardStack.DomainFactory factory) {
+    var atPublish = new StallTest.Gate("hazard.beforePublish", 1);
+    var atCas = new StallTest.Gate("stack.beforePopCas", 1);
+    Hook hook =
+        point -> {
+          victimOnly(atPublish).at(point);
+          victimOnly(atCas).at(point);
+        };
+    var stack = new HazardStack(2, hook, factory);
+    for (long v = 1; v <= 6; v++) {
+      stack.push(1, v);
+    }
+    HazardStack.Node a = stack.topNode();
+    var result = new AtomicReference<Long>();
+    var failure = new AtomicReference<Throwable>();
+    Thread victim = Schedule.daemon("victim", () -> result.set(stack.pop(0)), failure);
+    try {
+      victim.start();
+      assertTrue(Schedule.awaitFrozen(atPublish), "the victim never reached beforePublish");
+      for (int i = 0; i < 4; i++) {
+        stack.pop(1);
+      }
+      assertEquals(4, stack.domain().recycledTotal(), "the rival's scan should recycle A");
+      atPublish.release();
+      assertTrue(Schedule.awaitFrozen(atCas), "the victim never reached beforePopCas");
+      for (long v = 10; v < 14; v++) {
+        stack.push(1, v);
+      }
+      final boolean backOnTop = stack.topNode() == a;
+      atCas.release();
+      Schedule.join(victim, "victim");
+      assertNull(failure.get(), "the victim failed: " + failure.get());
+      List<Long> left = new ArrayList<>();
+      for (Long v; (v = stack.pop(1)) != null; ) {
+        left.add(v);
+      }
+      return new Aba(result.get(), backOnTop, left);
+    } finally {
+      atPublish.release();
+      atCas.release();
+    }
+  }
+
+  /** On the broken domain the recycled node is back on top, so the CAS succeeds: use after free. */
+  @Test
+  void brokenDomainPopReturnsPoisonAndLosesNodesWhenTheRecycledNodeIsBackOnTop() {
+    var out = timed(() -> abaSchedule(BrokenHazardDomain::new));
+    assertTrue(out.nodeBackOnTop(), "the schedule should put the recycled node back on top");
+    assertEquals(HazardStack.POISON, out.victimResult(), "pop returned the recycled node's value");
+    assertEquals(List.of(), out.left(), "the stale next (null) cut the pushed nodes off the stack");
+  }
+
+  /** The same schedule on the correct domain: the re-read sees the move and nothing is lost. */
+  @Test
+  void correctDomainSurvivesTheAbaSchedule() {
+    var out = timed(() -> abaSchedule(HazardDomain::new));
+    assertEquals(13L, out.victimResult());
+    assertEquals(List.of(12L, 11L, 10L, 2L, 1L), out.left());
+  }
+
+  /**
+   * A reader that releases its slot before it has finished reading is unprotected: freeze it just
+   * after {@code protect}, let the rival unlink the node and scan, and check the value is intact.
+   */
+  @Test
+  void peekKeepsItsSlotUntilItHasReadTheValue() {
+    var gate = new StallTest.Gate("stack.beforeRead", 1);
+    var stack = new HazardStack(2, victimOnly(gate), HazardDomain::new);
+    for (long v = 1; v <= 6; v++) {
+      stack.push(1, v);
+    }
+    var result = new AtomicReference<Long>();
+    var failure = new AtomicReference<Throwable>();
+    Thread victim = Schedule.daemon("victim", () -> result.set(stack.peek(0)), failure);
+    try {
+      victim.start();
+      assertTrue(Schedule.awaitFrozen(gate));
+      for (int i = 0; i < 4; i++) {
+        stack.pop(1); // the fourth retire scans; the held node must survive it
+      }
+      assertEquals(3, stack.domain().recycledTotal(), "all but the held node are recycled");
+    } finally {
+      gate.release();
+    }
+    Schedule.join(victim, "victim");
+    assertNull(failure.get(), "the victim failed: " + failure.get());
+    assertEquals(6L, result.get(), "peek read a node recycled under it");
+  }
+
+  /** The same for {@code pop}: its slot must outlive the reads of {@code next} and the value. */
+  @Test
+  void popKeepsItsSlotUntilItHasReadTheNodeAndPopsTheRightValue() {
+    var gate = new StallTest.Gate("stack.beforeRead", 1);
+    var stack = new HazardStack(2, victimOnly(gate), HazardDomain::new);
+    for (long v = 1; v <= 6; v++) {
+      stack.push(1, v);
+    }
+    var result = new AtomicReference<Long>();
+    var failure = new AtomicReference<Throwable>();
+    Thread victim = Schedule.daemon("victim", () -> result.set(stack.pop(0)), failure);
+    try {
+      victim.start();
+      assertTrue(Schedule.awaitFrozen(gate));
+      // The rival pops four times, so it scans while the victim holds the top node A. The
+      // victim retries after its CAS fails; the proof is that the scan kept A (3 recycled, not 4).
+      for (int i = 0; i < 4; i++) {
+        stack.pop(1);
+      }
+      assertEquals(3, stack.domain().recycledTotal());
+    } finally {
+      gate.release();
+    }
+    Schedule.join(victim, "victim");
+    assertNull(failure.get(), "the victim failed: " + failure.get());
+    assertEquals(2L, result.get());
   }
 
   private static <T> T timed(java.util.function.Supplier<T> body) {
@@ -352,9 +488,11 @@ class HazardStackTest {
         () -> {
           var stack = new HazardStack(4);
           // stress hands the structure only the operation, so give each thread its id here
-          var ids = new ConcurrentHashMap<Thread, Integer>();
+          var next = new AtomicInteger();
+          var ids = ThreadLocal.withInitial(next::getAndIncrement);
           return op -> {
-            int me = ids.computeIfAbsent(Thread.currentThread(), t -> ids.size());
+            int me = ids.get();
+            assertTrue(me < 4, "more threads than ids: " + me);
             if (op instanceof Push p) {
               stack.push(me, p.value());
               return null;

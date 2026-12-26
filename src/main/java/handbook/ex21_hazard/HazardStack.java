@@ -66,7 +66,8 @@ public final class HazardStack {
   }
 
   /**
-   * Creates a stack with pause points ({@code stack.beforePushCas}, plus the domain's).
+   * Creates a stack with pause points ({@code stack.beforePushCas}, {@code stack.beforePopCas},
+   * {@code stack.beforeRead}, plus the domain's).
    *
    * @param threads the number of thread ids, at least 1
    * @param hook the pause points
@@ -128,6 +129,7 @@ public final class HazardStack {
     if (value == POISON) {
       throw new IllegalArgumentException("POISON is reserved");
     }
+    domain.checkThread(me);
     Node node = takeFree(me);
     if (node == null) {
       node = new Node();
@@ -166,9 +168,11 @@ public final class HazardStack {
       if (node == null) {
         return null;
       }
+      hook.at("stack.beforeRead");
       // Safe to read: the node is protected, so nobody rewrites its fields.
       Node below = node.next;
       long value = node.value;
+      hook.at("stack.beforePopCas");
       // LINEARIZATION POINT when it succeeds: the node is unlinked.
       if (top.compareAndSet(node, below)) {
         domain.clear(me, 0); // we are done with the node's fields
@@ -195,6 +199,7 @@ public final class HazardStack {
     if (node == null) {
       return null;
     }
+    hook.at("stack.beforeRead");
     long value = node.value; // protected, so this is the value the node had as the top
     domain.clear(me, 0);
     return value;

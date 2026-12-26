@@ -38,4 +38,20 @@ assertTrue(ok);
 
 ## Shared structures (`common.structures`)
 
-`SpscRing` (taught by 2, used by 25), `AtomicSnapshot` (4, 25), `StripedCounter` (8, 25), `LockFreeSkipList` (17, 18), `WorkStealingDeque` (19, 20), `SplitOrderedSet` (16, 25). Each lives in `common.structures` from the start, its Javadoc names the teaching example, and its tests live in that example's test package.
+`SpscRing` (taught by 2, used by 25), `AtomicSnapshot` (4, 25), `StripedCounter` (8, 25), `LockFreeSkipList` (17, 18), `WorkStealingDeque` (19, 20), `SplitOrderedSet` (16, 25), `OneShotCas` (6, 7). Each lives in `common.structures` from the start, its Javadoc names the teaching example, and its tests live in that example's test package, except `OneShotCas`, tested in `common.structures`.
+
+### `OneShotCas<T>`: the one-shot decision cell (examples 6 and 7)
+
+A cell that starts empty and keeps the first value anyone proposes. `decide(proposal)` returns the decision (your own proposal if you won, the winner's otherwise); `get()` returns the decision or `null`. Examples 6 and 7 put one in every log node: all threads that reach the node propose their candidate successor and agree on a single next node. It has no thread ids and no proposal slots, unlike example 5's `CasConsensus` (which is unchanged), because a log node is a shared object that can be proposed directly.
+
+It is wait-free because `decide` is one compare-and-set plus at most one read, with no loop: the step count does not depend on other threads, so a thread frozen before its CAS (pause point `oneshot.beforeDecide`; the other is `oneshot.afterDecide`) cannot hold anyone up. The cell moves from `null` to a value once, so exactly one CAS succeeds and a failed CAS guarantees the following read sees the decision.
+
+```java
+public T decide(T proposal) {
+  Objects.requireNonNull(proposal, "proposal");
+  hook.at("oneshot.beforeDecide");
+  boolean won = decision.compareAndSet(null, proposal); // LINEARIZATION POINT when it succeeds
+  hook.at("oneshot.afterDecide");
+  return won ? proposal : decision.get();
+}
+```

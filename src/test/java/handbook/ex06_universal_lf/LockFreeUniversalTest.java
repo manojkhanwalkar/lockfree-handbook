@@ -165,7 +165,7 @@ class LockFreeUniversalTest {
   }
 
   @Test
-  void aThreadReplaysOnlyNodesAddedSinceItsLastCall() {
+  void threadReplaysOnlyNodesAddedSinceItsLastCall() {
     var runs = new AtomicInteger();
     var u = new LockFreeUniversal<ArrayDeque<Integer>>(ArrayDeque::new);
     for (int i = 0; i < 100; i++) {
@@ -180,7 +180,7 @@ class LockFreeUniversalTest {
   }
 
   @Test
-  void aNewThreadReplaysTheWholeLogOnItsFirstCall() throws Exception {
+  void newThreadReplaysTheWholeLogOnItsFirstCall() throws Exception {
     var runs = new AtomicInteger();
     var u = new LockFreeUniversal<ArrayDeque<Integer>>(ArrayDeque::new);
     for (int i = 0; i < 20; i++) {
@@ -201,7 +201,7 @@ class LockFreeUniversalTest {
   }
 
   @Test
-  void aThrowingOperationReachesItsCallerAndLeavesAllReplicasEqual() throws Exception {
+  void throwingOperationReachesItsCallerAndLeavesAllReplicasEqual() throws Exception {
     var u = new LockFreeUniversal<ArrayDeque<Integer>>(ArrayDeque::new);
     var failure = new AtomicReference<Throwable>();
     Thread t =
@@ -268,7 +268,7 @@ class LockFreeUniversalTest {
   }
 
   @Test
-  void othersFinishWhileAThreadIsFrozenAfterDecide() {
+  void othersFinishWhileThreadFrozenAfterDecide() {
     var gate = new StallTest.Gate("universal.afterDecide", 1);
     var q = new UniversalQueue<Integer>(gate);
     // The others enqueue and dequeue through the very path the victim is frozen in, so a design

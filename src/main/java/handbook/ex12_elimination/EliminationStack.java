@@ -74,8 +74,12 @@ public final class EliminationStack<T> {
    * @param width the number of exchange slots
    * @param waitNanos how long a thread waits for a partner at a slot, in nanoseconds
    * @param hook the pause points
+   * @throws IllegalArgumentException if {@code width} is below 1 or {@code waitNanos} is negative
    */
   public EliminationStack(int width, long waitNanos, Hook hook) {
+    if (waitNanos < 0) {
+      throw new IllegalArgumentException("waitNanos must not be negative: " + waitNanos);
+    }
     this.hook = Objects.requireNonNull(hook, "hook");
     this.array = new EliminationArray<>(width, hook);
     this.waitNanos = waitNanos;
@@ -149,6 +153,9 @@ public final class EliminationStack<T> {
   /**
    * Returns how many operations finished by an exchange (two per eliminated push-pop pair).
    *
+   * <p>Progress: wait-free. Not linearizable: a {@link LongAdder} sum, an approximate count while
+   * operations run and exact only at rest.
+   *
    * @return the count
    */
   public long eliminatedOps() {
@@ -157,6 +164,9 @@ public final class EliminationStack<T> {
 
   /**
    * Returns how many operations finished by a CAS on the top.
+   *
+   * <p>Progress: wait-free. Not linearizable: a {@link LongAdder} sum, an approximate count while
+   * operations run and exact only at rest.
    *
    * @return the count
    */

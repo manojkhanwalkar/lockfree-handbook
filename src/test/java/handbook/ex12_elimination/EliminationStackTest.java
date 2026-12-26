@@ -17,7 +17,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Test;
 
 class EliminationStackTest {
@@ -29,6 +32,24 @@ class EliminationStackTest {
    * lose a real CAS race afterwards and wait once more, so this is more than two waits.
    */
   private static final Duration AWAIT = Duration.ofSeconds(10);
+
+  /**
+   * Widens the races. A thread is held for up to about 20 microseconds before its top CAS and parks
+   * briefly there, so rivals get in first even on one core; a waiter parks once so a partner can
+   * arrive.
+   */
+  private static final Hook DELAY_BEFORE_CAS =
+      point -> {
+        if (point.equals("push.beforeCas") || point.equals("pop.beforeCas")) {
+          LockSupport.parkNanos(1_000);
+          long end = System.nanoTime() + ThreadLocalRandom.current().nextLong(20_000);
+          while (System.nanoTime() - end < 0) {
+            Thread.onSpinWait();
+          }
+        } else if (point.equals("exchange.waiting")) {
+          LockSupport.parkNanos(1_000);
+        }
+      };
 
   record Push(int value) {}
 
@@ -80,6 +101,8 @@ class EliminationStackTest {
   void rejectsNullHookAndNullValue() {
     assertThrows(NullPointerException.class, () -> new EliminationStack<Integer>(null));
     assertThrows(NullPointerException.class, () -> new EliminationStack<Integer>().push(null));
+    assertThrows(
+        IllegalArgumentException.class, () -> new EliminationStack<Integer>(1, -1, Hook.NONE));
   }
 
   @Test
@@ -181,15 +204,23 @@ class EliminationStackTest {
     assertEquals(List.of(-1, -1, 1, 2), all);
   }
 
+  /**
+   * Checks linearizability with the array really in play. A hook holds each thread for a few
+   * microseconds between reading the top and its CAS, so CASes fail often and operations visit the
+   * array; the test asserts that some pairs were eliminated, so the pair's linearization point is
+   * checked and not only the Treiber path.
+   */
   @Test
   void isLinearizable() {
+    var stacks = new ConcurrentLinkedQueue<EliminationStack<Integer>>();
     LinChecker.stress(
         2_000,
         4,
         5,
         "elimination",
         () -> {
-          var s = new EliminationStack<Integer>(1, 20_000, Hook.NONE);
+          var s = new EliminationStack<Integer>(1, 200_000, DELAY_BEFORE_CAS);
+          stacks.add(s);
           return op -> {
             if (op instanceof Push p) {
               s.push(p.value());
@@ -198,8 +229,10 @@ class EliminationStackTest {
             return s.pop();
           };
         },
-        r -> r.nextInt(5) < 2 ? new Push(r.nextInt(100)) : new Pop(),
+        r -> r.nextInt(2) == 0 ? new Push(r.nextInt(100)) : new Pop(),
         STACK);
+    long eliminated = stacks.stream().mapToLong(EliminationStack::eliminatedOps).sum();
+    assertTrue(eliminated > 0, "no operation was eliminated, so the pair's point was not checked");
   }
 
   @Test

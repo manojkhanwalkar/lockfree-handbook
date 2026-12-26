@@ -65,17 +65,25 @@ public final class Exchanger<V> {
    *
    * <p>Progress: wait-free in the sense that matters here: the call ends within the timeout plus a
    * constant number of steps, and a frozen partner cannot hold it up beyond the timeout, because a
-   * waiter that times out leaves by its own CAS. A frozen waiter leaves the slot unusable, but
-   * every other caller sees {@code WAITING} or {@code BUSY} and returns at once. Linearization
-   * point: the CAS from {@code WAITING} to {@code BUSY} for a pair that exchanged; for a call that
-   * returns {@code null}, the read or CAS that showed it was alone, busy or timed out.
+   * waiter that times out leaves by its own CAS. A waiter frozen in the slot holds it: the next
+   * caller swaps with it ({@code WAITING} to {@code BUSY}), and only later callers see {@code BUSY}
+   * and return at once, so the frozen thread costs one slot but never blocks another thread.
+   * Linearization point: the CAS from {@code WAITING} to {@code BUSY} for a pair that exchanged;
+   * for a call that returns {@code null}, the read or CAS that showed it was alone, busy or timed
+   * out.
    *
    * @param mine a fresh, non-null offer
    * @param timeoutNanos how long the first thread waits for a partner, in nanoseconds
    * @return the partner's offer, or {@code null} if no exchange happened
+   * @throws NullPointerException if {@code mine} is null
+   * @throws IllegalArgumentException if {@code timeoutNanos} is negative
    */
   public V exchange(V mine, long timeoutNanos) {
     Objects.requireNonNull(mine, "mine");
+    if (timeoutNanos < 0) {
+      throw new IllegalArgumentException("timeoutNanos must not be negative: " + timeoutNanos);
+    }
+    // Deadlines are compared by subtraction, so a wrapped sum is fine for any non-negative wait.
     long deadline = System.nanoTime() + timeoutNanos;
     int[] stamp = new int[1];
     do {

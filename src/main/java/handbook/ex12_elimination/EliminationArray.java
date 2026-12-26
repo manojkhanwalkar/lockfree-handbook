@@ -45,7 +45,13 @@ public final class EliminationArray<V> {
     return slots[ThreadLocalRandom.current().nextInt(slots.length)].exchange(mine, timeoutNanos);
   }
 
-  /** Returns the number of slots. */
+  /**
+   * Returns the number of slots.
+   *
+   * <p>Progress: wait-free; reads a final field, so it has no linearization point to speak of.
+   *
+   * @return the width given at construction
+   */
   public int width() {
     return slots.length;
   }

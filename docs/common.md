@@ -38,7 +38,7 @@ assertTrue(ok);
 
 ## Shared structures (`common.structures`)
 
-`SpscRing` (taught by 2, used by 25), `AtomicSnapshot` (4, 25), `StripedCounter` (8, 25), `LockFreeSkipList` (17, 18), `WorkStealingDeque` (19, 20), `SplitOrderedSet` (16, 25). Each lives in `common.structures` from the start, its Javadoc names the teaching example, and its tests live in that example's test package.
+`SpscRing` (taught by 2, used by 25), `AtomicSnapshot` (4, 25), `StripedCounter` (8, 25), `LockFreeSkipList` (17, 18), `WorkStealingDeque` (19, 20), `SplitOrderedSet` (16, 25), `OneShotCas` (6, 7). Each lives in `common.structures` from the start, its Javadoc names the teaching example, and its tests live in that example's test package, except `OneShotCas`, tested in `common.structures`.
 
 ### `OneShotCas<T>`: the one-shot decision cell (examples 6 and 7)
 

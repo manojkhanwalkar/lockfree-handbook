@@ -52,6 +52,21 @@ class OneShotCasTest {
   }
 
   @Test
+  @SuppressWarnings("unchecked")
+  void decisionIsVisibleAtAfterDecideForTheWinner() {
+    List<Object> atAfter = new ArrayList<>();
+    OneShotCas<String>[] holder = new OneShotCas[1];
+    holder[0] =
+        new OneShotCas<>(point -> {
+          if (point.equals("oneshot.afterDecide")) {
+            atAfter.add(holder[0].get());
+          }
+        });
+    holder[0].decide("a");
+    assertEquals(List.of("a"), atAfter, "the CAS must already have happened at afterDecide");
+  }
+
+  @Test
   void racersAgreeAndTheDecisionIsSomeonesProposal() {
     int n = 6;
     for (int round = 0; round < 2000; round++) {

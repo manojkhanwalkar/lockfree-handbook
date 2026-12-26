@@ -143,10 +143,17 @@ class ConsensusTest {
                   for (int r = 0; r < rounds; r++) {
                     arrived.incrementAndGet(r);
                     long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+                    int spins = 0;
                     while (arrived.get(r) < n) {
                       // A named failure instead of a hang if a thread never arrives.
                       assertTrue(System.nanoTime() < deadline, "round barrier timed out");
-                      Thread.onSpinWait();
+                      if (++spins % 64 == 0) {
+                        // Sleep briefly now and then so that on one core (taskset -c 0) the
+                        // threads we wait for get to run instead of us burning our time slice.
+                        Thread.sleep(0, 20_000);
+                      } else {
+                        Thread.onSpinWait();
+                      }
                     }
                     for (int spin = jitter.nextInt(64); spin > 0; spin--) {
                       Thread.onSpinWait();

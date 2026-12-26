@@ -218,7 +218,7 @@ Scenario 3 forces both ends of the last-item race with pause points, so it print
 
 ## 9. Common mistakes
 
-- **Writing `bottom` with release order instead of volatile in `pop`.** The owner writes `bottom` and then reads `top`; a thief reads `top` and then `bottom`. With only release ordering the CPU may let the owner's read of `top` pass its own write of `bottom`, so both sides can read old values and both take the last item. This handbook has **no test that fails when the write is weakened**: the window is a few nanoseconds, a stress run can miss it for a very long time, and we do not claim otherwise. jcstress (the optional extension in the build order) is the tool for it.
+- **Writing `bottom` with release order instead of volatile in `pop`.** The owner writes `bottom` and then reads `top`; a thief reads `top` and then `bottom`. With only release ordering the CPU may let the owner's read of `top` pass its own write of `bottom`, so both sides can read old values and both take the last item. On x86 the 20-round stress test (`everyItemIsTakenExactlyOnceOverManyRounds`) caught this weakening in 4 of 4 runs here (`item N taken 2`), because x86 lets a store pass a later load and a release store emits no fence. That catch is timing-dependent, not guaranteed, and on other hardware or JIT choices the window can be missed; jcstress (the optional extension in the build order) or an ARM machine is the real check.
 - **Reading `bottom` before `top` in `steal`.** The thief might see a `bottom` that is older than the owner's lowering of it.
 - **Reading the item after the CAS.** The owner may have reused the slot.
 - **Overwriting or clearing the old buffer when growing.** A slow thief reads it.

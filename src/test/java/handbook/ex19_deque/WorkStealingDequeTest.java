@@ -231,9 +231,12 @@ class WorkStealingDequeTest {
     assertEquals(4, deque.capacity());
     deque.push(1_004);
     assertEquals(8, deque.capacity());
-    for (int i = 1_000; i <= 1_004; i++) {
-      assertEquals(stolen(i), deque.steal());
+    // Drain with pop: a slot the copy dropped comes back as null, which fails an assertion here
+    // (a dropped slot read by steal would only throw from the null check).
+    for (int i = 1_004; i >= 1_000; i--) {
+      assertEquals(i, deque.pop(), "item " + i + " after growth");
     }
+    assertNull(deque.pop());
     assertEquals(empty(), deque.steal());
   }
 
@@ -596,7 +599,12 @@ class WorkStealingDequeTest {
             await(start);
           }
         });
-    assertTrue(winsByPop.get() <= rounds);
+    assertTrue(
+        winsByPop.get() > 0 && winsByPop.get() < rounds,
+        "both pop and the thief should win some rounds; pop won "
+            + winsByPop.get()
+            + " of "
+            + rounds);
   }
 
   private static void await(CyclicBarrier barrier) {

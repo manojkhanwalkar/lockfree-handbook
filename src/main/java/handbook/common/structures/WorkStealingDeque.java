@@ -304,7 +304,8 @@ public final class WorkStealingDeque<T> {
    * snapshot of two reads that may be off by the operations in flight. Wait-free, no linearization
    * point (a diagnostic, not part of the deque's contract).
    *
-   * @return a value between 0 and {@link #capacity()}
+   * @return the approximate number of items, at least 0; between 0 and {@link #capacity()} only
+   *     when no other operation is running (with a stale {@code top} it can read higher)
    */
   public int size() {
     // Read top first: it only grows, so reading bottom second keeps the difference non-negative

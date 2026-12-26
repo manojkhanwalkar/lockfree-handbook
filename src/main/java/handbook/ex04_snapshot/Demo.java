@@ -133,7 +133,9 @@ public final class Demo {
               if (point.equals("snap.afterCollect") && inside.compareAndSet(false, true)) {
                 try {
                   int r = atomicRounds.incrementAndGet();
-                  atomic[0].update(r % SLOTS, r);
+                  if (r <= ROUNDS) {
+                    atomic[0].update(r % SLOTS, r);
+                  }
                 } finally {
                   inside.set(false);
                 }
@@ -145,7 +147,9 @@ public final class Demo {
             + a.collects()
             + " collects, returned "
             + a.values()
-            + " (writer never quit)");
+            + " (the writer had "
+            + ROUNDS
+            + " rounds in it)");
     check(a.collects() <= SLOTS + 2, "helping scan exceeded n + 2 collects: " + a.collects());
   }
 

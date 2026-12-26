@@ -27,6 +27,13 @@ import org.junit.jupiter.api.Test;
 class AtomicSnapshotTest {
   private static final Duration LIMIT = Duration.ofSeconds(10);
 
+  /**
+   * Rounds the "endless" adversary lasts. Finite on purpose: if helping broke, the scan would end
+   * after this many rounds and fail the exact collect count, instead of spinning until FOREVER
+   * rounds.
+   */
+  private static final int FOREVER = 10_000;
+
   /** A snapshot plus the sequence of states its adversary produced, oldest first. */
   private static final class Rig {
     final AtomicSnapshot<Integer> snapshot;
@@ -121,16 +128,16 @@ class AtomicSnapshotTest {
   }
 
   /**
-   * The adversary writes the slots in turn, one write after every collect, for ever. A pure scanner
-   * (not one of the writers) needs exactly {@code n + 2} collects: n collects that each show one
-   * more slot moved once, then the next shows a second move. Exactly, not just at most: this is the
-   * worst case, so it pins the bound from both sides.
+   * The adversary writes the slots in turn, one write after every collect, for FOREVER rounds. A
+   * pure scanner (not one of the writers) needs exactly {@code n + 2} collects: n collects that
+   * each show one more slot moved once, then the next shows a second move. Exactly, not just at
+   * most: this is the worst case, so it pins the bound from both sides.
    */
   @Test
   void pureScanTakesExactlyTwoPlusSlotsCollectsAgainstRotatingAdversary() {
     for (int count = 1; count <= 8; count++) {
       int n = count;
-      Rig rig = new Rig(n, Integer.MAX_VALUE, round -> (round - 1) % n);
+      Rig rig = new Rig(n, FOREVER, round -> (round - 1) % n);
       Scan<Integer> scan = assertTimeoutPreemptively(LIMIT, rig.snapshot::scanCounted);
       assertEquals(n + 2, scan.collects(), "n = " + n);
     }
@@ -210,7 +217,7 @@ class AtomicSnapshotTest {
   void borrowedSnapshotWasTheStateAtSomeInstant() {
     for (int count = 1; count <= 6; count++) {
       int n = count;
-      Rig rig = new Rig(n, Integer.MAX_VALUE, round -> (round - 1) % n);
+      Rig rig = new Rig(n, FOREVER, round -> (round - 1) % n);
       Scan<Integer> scan = assertTimeoutPreemptively(LIMIT, rig.snapshot::scanCounted);
       assertTrue(
           rig.states.contains(scan.values()),

@@ -25,6 +25,9 @@ Examples are independent, so never run the whole suite while iterating.
 Code and tests first, then mutation checks, then the guide from the real output. Two commits per example: the code and tests, then `Docs: exNN guide`. One PR per example or per small batch; keep PRs under 250 changed lines where a review agent would otherwise be required, or expect the full review. Use Sonnet at medium effort for building; the gating review is separate.
 The spec's "Each example is done when" list is the acceptance test. Record any departure in `DEVIATIONS.md`. If the spec and your knowledge disagree, stop and report; do not silently change an algorithm.
 
+## Orchestration (keep the lead's context small)
+Subagents are files in `.claude/agents/`: `example-builder` (Sonnet), `example-reviewer` (Opus, report only) and `example-fixer` (Sonnet). Each holds its own prompt, tools and model, reads the repo's files instead of a long brief, and returns a summary of 12 lines or fewer; detail lives in the PR, `DEVIATIONS.md` and scratch files. The lead (the main session) only dispatches by name with a PR or example number, reads the summaries, posts the findings comment, waits for green CI once and merges; state lives in PRs, project memory and the design doc, and a fresh lead session starts after each merged batch. Depth is 1: a subagent never starts another. Up to about 3 run at a time, one worktree each. Shared lessons are in `docs/agent-lessons.md`, read once per agent.
+
 ## Style (the build fails otherwise)
 Google Java Style via Spotless, Checkstyle `google_checks` (with `PackageName` suppressed only for `exNN_` packages) and Error Prone with warnings as errors. Known traps: test method names must not contain an `A` followed by a capital (`aSlot`, `AStack`), no consecutive capitals, no wildcard imports, a javadoc first sentence ends with a period. Java 21 language level; records for immutable descriptors.
 

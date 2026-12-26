@@ -59,7 +59,7 @@ class HazardDomainTest {
 
   /** Retiring one published node over and over would write past the list into the next region. */
   @Test
-  void retiringAPublishedNodeTwiceThrowsInsteadOfOverflowingTheList() {
+  void retiringOnePublishedNodeTwiceThrowsInsteadOfOverflowingTheList() {
     HazardDomain<Object> d = domain(2, 1); // threshold 4
     Object held = new Object();
     d.protect(0, 0, new AtomicReference<>(held));

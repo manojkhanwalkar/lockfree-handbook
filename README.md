@@ -20,7 +20,7 @@ The foundation is in place: the Maven build with Google Java Style gates, the sh
 | 6 | Lock-free universal construction | Lock-free | 6 | `java -cp target/classes handbook.ex06_universal_lf.Demo` | [guide](docs/ex06_universal_lf.md), done |
 | 7 | Wait-free universal construction | Wait-free | 6 | `java -cp target/classes handbook.ex07_universal_wf.Demo` | [guide](docs/ex07_universal_wf.md), done |
 | 8 | Contended counters | Mixed | 5, 7 | `java -cp target/classes handbook.ex08_counters.Demo` | [guide](docs/ex08_counters.md), done |
-| 9 | ABA and stamped references | Lock-free | 10 | `java -cp target/classes handbook.ex09_aba.Demo` | planned |
+| 9 | ABA and stamped references | Lock-free | 10 | `java -cp target/classes handbook.ex09_aba.Demo` | [guide](docs/ex09_aba.md), done |
 | 10 | Bitonic counting network | Wait-free | 12 | `java -cp target/classes handbook.ex10_counting.Demo` | [guide](docs/ex10_counting.md), done |
 | 11 | Treiber stack | Lock-free | 11 | `java -cp target/classes handbook.ex11_treiber.Demo` | [guide](docs/ex11_treiber.md), done |
 | 12 | Elimination backoff stack | Lock-free | 11 | `java -cp target/classes handbook.ex12_elimination.Demo` | planned |

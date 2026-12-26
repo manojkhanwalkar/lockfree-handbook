@@ -30,7 +30,7 @@ The foundation is in place: the Maven build with Google Java Style gates, the sh
 | 16 | Split-ordered hash set | Lock-free | 13 | `java -cp target/classes handbook.ex16_hashset.Demo` | [guide](docs/ex16_hashset.md), done |
 | 17 | Skip list set | Lock-free; wait-free `contains` | 14 | `java -cp target/classes handbook.ex17_skiplist.Demo` | [guide](docs/ex17_skiplist.md), done |
 | 18 | Skip list priority queue | Lock-free (quiescently consistent) | 15 | `java -cp target/classes handbook.ex18_pqueue.Demo` | planned |
-| 19 | Work-stealing deque | Mixed, per method | 16 | `java -cp target/classes handbook.ex19_deque.Demo` | planned |
+| 19 | Work-stealing deque | Mixed, per method | 16 | `java -cp target/classes handbook.ex19_deque.Demo` | [guide](docs/ex19_deque.md), done |
 | 20 | Work-stealing scheduler | Lock-free scheduling | 16, 18 | `java -cp target/classes handbook.ex20_scheduler.Demo` | planned |
 | 21 | Hazard pointers | Lock-free; wait-free scan | 19 | `java -cp target/classes handbook.ex21_hazard.Demo` | planned |
 | 22 | Epoch-based reclamation | Wait-free `pin`; reclamation can stall | 19 | `java -cp target/classes handbook.ex22_epoch.Demo` | planned |

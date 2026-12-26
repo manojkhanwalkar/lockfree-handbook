@@ -25,7 +25,7 @@ The foundation is in place: the Maven build with Google Java Style gates, the sh
 | 11 | Treiber stack | Lock-free | 11 | `java -cp target/classes handbook.ex11_treiber.Demo` | [guide](docs/ex11_treiber.md), done |
 | 12 | Elimination backoff stack | Lock-free | 11 | `java -cp target/classes handbook.ex12_elimination.Demo` | [guide](docs/ex12_elimination.md), done |
 | 13 | Michael–Scott queue | Lock-free | 10 | `java -cp target/classes handbook.ex13_msqueue.Demo` | [guide](docs/ex13_msqueue.md), done |
-| 14 | Kogan–Petrank queue | Wait-free | beyond AMP | `java -cp target/classes handbook.ex14_wfqueue.Demo` | planned |
+| 14 | Kogan–Petrank queue | Wait-free | beyond AMP | `java -cp target/classes handbook.ex14_wfqueue.Demo` | [guide](docs/ex14_wfqueue.md), done |
 | 15 | Ordered list set | Lock-free; wait-free `contains` | 9 | `java -cp target/classes handbook.ex15_listset.Demo` | [guide](docs/ex15_listset.md), done |
 | 16 | Split-ordered hash set | Lock-free | 13 | `java -cp target/classes handbook.ex16_hashset.Demo` | [guide](docs/ex16_hashset.md), done |
 | 17 | Skip list set | Lock-free; wait-free `contains` | 14 | `java -cp target/classes handbook.ex17_skiplist.Demo` | [guide](docs/ex17_skiplist.md), done |

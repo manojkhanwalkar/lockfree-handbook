@@ -28,7 +28,7 @@ class StaleWalkTest {
    * The same model accepts a sequential history of the same queue, so the model is not the cause.
    */
   @Test
-  void modelAcceptsASequentialHistory() {
+  void modelAcceptsSequentialHistory() {
     var queue = new SkipListPriorityQueue<Integer>();
     var history = new History(1);
     history.record(
@@ -53,7 +53,7 @@ class StaleWalkTest {
 
   /** A wrong result is rejected by the model: removeMin returning 3 while 1 is queued. */
   @Test
-  void modelRejectsAWrongSequentialResult() {
+  void modelRejectsWrongSequentialResult() {
     var history = new History(1);
     history.record(0, new StaleWalk.Add(3), () -> null);
     history.record(0, new StaleWalk.Add(1), () -> null);

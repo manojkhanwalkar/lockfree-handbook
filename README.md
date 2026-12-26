@@ -32,7 +32,7 @@ The foundation is in place: the Maven build with Google Java Style gates, the sh
 | 18 | Skip list priority queue | Lock-free (quiescently consistent) | 15 | `java -cp target/classes handbook.ex18_pqueue.Demo` | [guide](docs/ex18_pqueue.md), done |
 | 19 | Work-stealing deque | Mixed, per method | 16 | `java -cp target/classes handbook.ex19_deque.Demo` | [guide](docs/ex19_deque.md), done |
 | 20 | Work-stealing scheduler | Lock-free scheduling | 16, 18 | `java -cp target/classes handbook.ex20_scheduler.Demo` | planned |
-| 21 | Hazard pointers | Lock-free; wait-free scan | 19 | `java -cp target/classes handbook.ex21_hazard.Demo` | planned |
+| 21 | Hazard pointers | Lock-free; wait-free scan | 19 | `java -cp target/classes handbook.ex21_hazard.Demo` | [guide](docs/ex21_hazard.md), done |
 | 22 | Epoch-based reclamation | Wait-free `pin`; reclamation can stall | 19 | `java -cp target/classes handbook.ex22_epoch.Demo` | planned |
 | 23 | Software transactional memory | Obstruction-free | 20 | `java -cp target/classes handbook.ex23_stm.Demo` | planned |
 | 24 | Multi-word CAS | Lock-free | beyond AMP | `java -cp target/classes handbook.ex24_mcas.Demo` | planned |

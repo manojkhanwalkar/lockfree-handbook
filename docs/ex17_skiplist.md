@@ -1,6 +1,6 @@
 # Example 17: Skip list set
 
-Package `handbook.ex17_skiplist`. Source: `LockFreeSkipList.java`, `Demo.java`.
+Package `handbook.ex17_skiplist` (`Demo`). The class `LockFreeSkipList` lives in `handbook.common.structures`, because example 18 reuses it; its tests stay with this example.
 
 ## 1. What you will learn
 
@@ -24,10 +24,10 @@ Each node has a **height** drawn at random (level `L` with probability `2^-L`), 
 
 | Class | Role |
 |---|---|
-| `LockFreeSkipList<T extends Comparable<? super T>>` | The set: `add`, `remove`, `contains`; `bottomLevel()`, a sorted iterator over the live elements for example 18; diagnostics `toList`, `levelKeys`, `markedLinked`, `searchSteps`. Private `Node` (key, one markable `next` per level). |
+| `LockFreeSkipList<T extends Comparable<? super T>>` | The set: `add`, `remove`, `contains`; `bottomLevel()`, a sorted iterator over the live elements for example 18; diagnostics `toList`, `levelKeys`, `markedLinked`, `searchSteps`. Private `Node` (key, one markable `next` per level). In `handbook.common.structures`. |
 | `Demo` | The level structure and search cost, a frozen adder, a concurrent balance check, a drain with `bottomLevel()`. |
 
-Uses from `handbook.common`: `Hook` (pause points `skip.beforeBottomLink`, `skip.afterBottomLink`, `skip.beforeUpperLink`, `skip.beforeBottomMark`, `skip.afterBottomMark`, `skip.beforeMarkRead`), and in the demo `StallTest`, `Workers`, `Config`. Examples may not import each other, so `find` and the mark-in-the-pointer idea are copied from example 15 (see `DEVIATIONS.md`).
+Uses from `handbook.common`: `Hook` (pause points `skip.beforeBottomLink`, `skip.afterBottomLink`, `skip.beforeUpperLink`, `skip.beforeBottomMark`, `skip.afterBottomMark`, `skip.beforeMarkRead`), and in the demo `StallTest`, `Workers`, `Config`. Examples may not import each other, so `find` and the mark-in-the-pointer idea are copied from example 15, and the skip list sits in `common.structures` for example 18 to import (see `DEVIATIONS.md`).
 
 **For example 18 (priority queue).** `bottomLevel()` returns an `Iterator<T>` over the bottom level in increasing order. It never writes, so it cannot block anyone, and it skips marked nodes. It is weakly consistent. `remove(key)` returns true for exactly one caller per element, so `deleteMin` is: walk `bottomLevel()` and return the first key whose `remove` you win (scenario 4 of the demo does exactly this). Example 18 may not import this class: it copies it, or the class moves to `handbook.common.structures` in its own PR (see `DEVIATIONS.md`).
 
@@ -85,6 +85,16 @@ for (int level = 1; level <= top; level++) {
     Node<T> expected = node.next[level].get(marked);
     if (marked[0]) {
       break build; // being removed: stop building, do not link a deleted node
+    }
+    // An equal key ahead of us at this level is an older node of the same element that a
+    // remover is deleting: find stops at the first live node with key >= ours, so it never
+    // reaches a dead node hidden behind us. Cut it out before linking in front of it.
+    if (succs[level] != null && succs[level].key.compareTo(item) == 0) {
+      find(item, preds, succs);
+      if (succs[0] != node) {
+        break build; // the node is no longer at the bottom: it was removed
+      }
+      continue;
     }
     // find may have shown new neighbours since we set our pointer: aim at them. This CAS fails
     // only if a remover marked the pointer in between.
@@ -213,9 +223,9 @@ resumes: level 1 pointer of 5 is marked -> stop building
 
 *Progress:* `add`, `remove` and `find` retry only when a CAS fails, and a failed CAS means another thread's CAS succeeded, so some call always finishes (lock-free). A thread frozen at any hook point blocks nobody: after the bottom link its node is already in the set; after the bottom mark the next `find` that passes unlinks it. `contains` takes at most one step per node on its path and never waits; it is wait-free only if just finitely many elements are possible, otherwise it finishes if other threads stop adding ahead of it.
 
-*Why upper levels may lie:* the descent only uses them to choose where to start at level 0. A node missing above makes a search slower, never wrong. A node still linked above after being removed is marked at that level, so `find` unlinks it and `contains` steps past it.
+*Why upper levels may lie:* the descent only uses them to choose where to start at level 0. A node missing above makes a search slower, never wrong. A node still linked above after being removed is marked at that level, so `find` unlinks it and `contains` steps past it. One case needs care: a new node of an *equal* key could be linked in front of a removed old one, and `find` stops at the first live node with a key not smaller than its own, so it would never reach the dead node behind. The adder therefore cuts out an equal-key neighbour at each level before linking (`EqualKeyStuckNodeTest` builds exactly this interleaving).
 
-*What the tests can see:* three stall tests freeze one thread (after the bottom mark, before the bottom link, after the bottom link) and require other threads to finish; each was shown to fail against a version with `synchronized` on `add` or `remove`. Deterministic tests freeze a thread at the other three points and check the exact state. They cannot show the absence of a loop, and the claim that `contains` is wait-free rests on the argument above, not on a test. At rest every test checks the example's invariants: no level has a marked node linked, and each level is a sub-sequence of the one below. Garbage collection removes ABA: an unlinked node is not reused while a thread holds it.
+*What the tests can see:* three stall tests freeze one thread (after the bottom mark, before the bottom link, after the bottom link) and require other threads to finish; each was shown to fail against a version with `synchronized` on `add` or `remove`, by a named assertion (every call made while a thread is frozen runs under `assertTimeoutPreemptively`). Deterministic tests freeze a thread at the other three points and check the exact state. They cannot show the absence of a loop, and the claim that `contains` is wait-free rests on the argument above, not on a test. At rest every test checks the example's invariants: no level has a marked node linked, and each level is a sub-sequence of the one below. Garbage collection removes ABA: an unlinked node is not reused while a thread holds it.
 
 ## 8. Run it
 

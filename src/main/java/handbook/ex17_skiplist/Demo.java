@@ -4,6 +4,7 @@ import handbook.common.Config;
 import handbook.common.Hook;
 import handbook.common.StallTest;
 import handbook.common.Workers;
+import handbook.common.structures.LockFreeSkipList;
 import java.time.Duration;
 import java.util.Iterator;
 import java.util.List;

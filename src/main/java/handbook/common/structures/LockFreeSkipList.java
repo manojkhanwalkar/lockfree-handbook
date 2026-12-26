@@ -1,4 +1,4 @@
-package handbook.ex17_skiplist;
+package handbook.common.structures;
 
 import handbook.common.Hook;
 import java.util.ArrayList;
@@ -11,8 +11,8 @@ import java.util.concurrent.atomic.AtomicMarkableReference;
 import java.util.function.IntSupplier;
 
 /**
- * A lock-free sorted set built as a skip list (Herlihy and Shavit, refined from Fraser). Guide:
- * {@code docs/ex17_skiplist.md}.
+ * A lock-free sorted set built as a skip list (Herlihy and Shavit, refined from Fraser). Taught by
+ * example 17 and reused by example 18; guide: {@code docs/ex17_skiplist.md}.
  *
  * <p>Every node has one markable {@code next} pointer per level it takes part in. Level 0 (the
  * "bottom") is a plain sorted list like example 15 and alone decides membership; levels above are
@@ -212,6 +212,16 @@ public final class LockFreeSkipList<T extends Comparable<? super T>> {
         Node<T> expected = node.next[level].get(marked);
         if (marked[0]) {
           break build; // being removed: stop building, do not link a deleted node
+        }
+        // An equal key ahead of us at this level is an older node of the same element that a
+        // remover is deleting: find stops at the first live node with key >= ours, so it never
+        // reaches a dead node hidden behind us. Cut it out before linking in front of it.
+        if (succs[level] != null && succs[level].key.compareTo(item) == 0) {
+          find(item, preds, succs);
+          if (succs[0] != node) {
+            break build; // the node is no longer at the bottom: it was removed
+          }
+          continue;
         }
         // find may have shown new neighbours since we set our pointer: aim at them. This CAS fails
         // only if a remover marked the pointer in between.

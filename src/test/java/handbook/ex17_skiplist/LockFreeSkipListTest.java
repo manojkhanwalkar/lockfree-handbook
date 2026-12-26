@@ -11,6 +11,7 @@ import handbook.common.Hook;
 import handbook.common.LinChecker;
 import handbook.common.StallTest;
 import handbook.common.Workers;
+import handbook.common.structures.LockFreeSkipList;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -410,7 +411,7 @@ class LockFreeSkipListTest {
     try {
       assertTrue(gate.awaitFrozen(SHORT));
       assertTrue(set.contains(5), "linked at the bottom: the element is in the set");
-      assertFalse(set.add(5), "a second add sees it");
+      assertFalse(assertTimeoutPreemptively(SHORT, () -> set.add(5)), "a second add sees it");
       assertEquals(List.of(1, 5, 9), set.toList());
       assertEquals(List.of(1, 9), set.levelKeys(1), "no upper level has it yet");
     } finally {
@@ -418,6 +419,29 @@ class LockFreeSkipListTest {
     }
     assertTrue(adder.join(), "the frozen add still reports true");
     assertEquals(List.of(1, 5, 9), set.levelKeys(3), "the upper levels were linked afterwards");
+    assertAtRest(set);
+  }
+
+  @Test
+  void upperLinkRetargetsItsOwnPointerAtTheNewNeighbour() throws Exception {
+    // add(5) froze after its bottom link, with "nothing after me" as its view of level 1. add(7)
+    // then links at level 1. When 5 resumes its stale CAS fails, find shows 7 as the neighbour,
+    // and 5 must aim its own pointer at 7; otherwise linking 5 in front would drop 7 from level 1.
+    var armed = new AtomicBoolean();
+    var gate = new StallTest.Gate("skip.afterBottomLink", 1);
+    var set = new LockFreeSkipList<Integer>(armedHook(armed, gate), heights(1));
+    armed.set(true);
+    var adder = daemon(() -> set.add(5));
+    try {
+      assertTrue(gate.awaitFrozen(SHORT));
+      assertTrue(assertTimeoutPreemptively(SHORT, () -> set.add(7)));
+      assertEquals(List.of(7), set.levelKeys(1));
+    } finally {
+      gate.release();
+    }
+    assertTrue(adder.join());
+    assertEquals(List.of(5, 7), set.levelKeys(1), "7 must stay linked at level 1");
+    assertEquals(List.of(5, 7), set.levelKeys(0));
     assertAtRest(set);
   }
 

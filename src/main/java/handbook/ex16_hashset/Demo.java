@@ -3,6 +3,7 @@ package handbook.ex16_hashset;
 import handbook.common.Config;
 import handbook.common.StallTest;
 import handbook.common.Workers;
+import handbook.common.structures.SplitOrderedSet;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;

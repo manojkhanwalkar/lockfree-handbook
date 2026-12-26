@@ -11,6 +11,7 @@ import handbook.common.Hook;
 import handbook.common.LinChecker;
 import handbook.common.StallTest;
 import handbook.common.Workers;
+import handbook.common.structures.SplitOrderedSet;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -492,25 +493,44 @@ class SplitOrderedSetTest {
 
   @Test
   void containsPassesMarkedEqualNodeInTheRunAndSeesLaterOnes() throws Exception {
-    // Two equal-key items 3 and 9 (hash 0); 9 is frozen at its mark read being checked after 3.
+    // Equal-key items 9 then 3 (hash 0), run order [9, 3]. The reader holds 9 and is frozen before
+    // reading its mark. 9 is removed and added again: the run is now [3, 9']. The reader sees the
+    // old 9 marked, keeps walking through 3 and reaches 9', a later equal node, so it returns true.
     var armed = new AtomicBoolean();
     var gate = new StallTest.Gate("contains.beforeMarkRead", 1);
     var set = new SplitOrderedSet<Integer>(x -> x % 3, armedHook(armed, gate));
-    set.add(3);
     set.add(9);
+    set.add(3);
     armed.set(true);
     var reader = daemon(() -> set.contains(9));
     try {
       assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
       armed.set(false);
       assertTrue(within(() -> set.remove(9)));
-      assertTrue(within(() -> set.contains(3)));
+      assertTrue(within(() -> set.add(9)));
     } finally {
       gate.release();
     }
-    assertFalse(reader.join(), "9 was marked before the reader read its mark");
-    assertTrue(set.add(9));
-    assertTrue(set.contains(9));
+    assertTrue(reader.join(), "the reader must reach the re-added 9 behind 3");
+  }
+
+  @Test
+  void sentinelIsNotLinkedBehindRemovedPredecessor() throws Exception {
+    // add(1) must create sentinel 1 after item 2. It freezes with pred = item 2; 2 is removed
+    // (marked); on release the link CAS must fail (expected mark false) and the sentinel must be
+    // linked at a live place, or S1 would hang off an unlinked node and vanish from the list.
+    var gate = new StallTest.Gate("bucket.beforeLink", 1);
+    var set = identity(gate);
+    set.add(2);
+    var adder = daemon(() -> set.add(1));
+    try {
+      assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
+      assertTrue(within(() -> set.remove(2)));
+    } finally {
+      gate.release();
+    }
+    assertTrue(adder.join());
+    assertEquals(List.of("S0", "S1", "1"), set.describe());
   }
 
   @Test

@@ -1,4 +1,4 @@
-package handbook.ex16_hashset;
+package handbook.common.structures;
 
 import handbook.common.Hook;
 import java.util.ArrayList;
@@ -10,8 +10,8 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.ToIntFunction;
 
 /**
- * A lock-free hash set with split ordering (Shalev and Shavit). Guide: {@code
- * docs/ex16_hashset.md}.
+ * A lock-free hash set with split ordering (Shalev and Shavit). Taught by example 16 ({@code
+ * docs/ex16_hashset.md}); reused by example 25.
  *
  * <p>All items live in one linked list, sorted by the <em>bit-reversed</em> hash. A bucket is not a
  * separate list but a pointer to a permanent <em>sentinel</em> node inside that list, so a lookup
@@ -108,17 +108,17 @@ public final class SplitOrderedSet<T> {
   }
 
   /** The key of an item: bit-reversed hash with the top bit forced on, so the key is odd. */
-  static int itemKey(int hash) {
+  public static int itemKey(int hash) {
     return Integer.reverse(hash | 0x80000000);
   }
 
   /** The key of a bucket's sentinel: bit-reversed index, so the key is even. */
-  static int sentinelKey(int index) {
+  public static int sentinelKey(int index) {
     return Integer.reverse(index);
   }
 
   /** The bucket this one splits from: its index without the highest set bit. */
-  static int parent(int index) {
+  public static int parent(int index) {
     return index & ~Integer.highestOneBit(index);
   }
 
@@ -335,16 +335,20 @@ public final class SplitOrderedSet<T> {
   /**
    * Reports whether an equal element is present.
    *
-   * <p>Progress: wait-free when the set of possible elements is finite: it never writes, never
-   * retries and never waits, and the list then holds a bounded number of nodes. It does not create
-   * sentinels; it starts at the nearest initialised ancestor bucket. With unlimited elements,
-   * others could keep linking nodes ahead of it, so it finishes only if they stop. Linearization
-   * point: for true, the read of the mark of an equal node, which found it clear. For false, a
-   * point inside the call at which no equal live element existed: the moment the last equal node it
-   * passed was marked (or the start of the call, if later), which is before the end of its walk;
-   * with no equal node passed, the read that showed the next larger key or the end. The read of a
-   * mark is not the point for false: a remover and an adder may replace the node with an equal new
-   * one before the walk ends.
+   * <p>Progress: lock-free; it never writes, never retries and never waits for another thread.
+   * Wait-free only when there are finitely many possible elements and no two of them share a key
+   * (the hash ignoring its top bit): then the list holds a bounded number of nodes and the walk
+   * ends. If elements share a key, a remove and a re-add of one of them puts a fresh node at the
+   * end of the run, so a walk can keep following fresh nodes for as long as others keep doing that.
+   * It does not create sentinels; it starts at the nearest initialised ancestor bucket.
+   * Linearization point: for true, the read of the mark of an equal node, which found it clear. For
+   * false, a point inside the call at which no equal live element existed: the earlier of (a) the
+   * read that showed the next larger key or the end, and (b) the moment just before an equal node
+   * is linked during the call. If it passed equal nodes, the last one it passed was marked at some
+   * point before its walk ended, and the point is no earlier than that mark (or the start of the
+   * call). The read of a mark is not the point for false: a remover and an adder may replace the
+   * node with an equal new one before the walk ends, and an element equal to the target may be
+   * linked after the walk passed an unequal node and before it read that node's successor.
    *
    * @param item the element, not null
    * @return true if present and not marked deleted
@@ -379,8 +383,9 @@ public final class SplitOrderedSet<T> {
    * Returns the live elements in list order (bit-reversed hash order, not insertion order). Not
    * atomic: concurrent changes may or may not appear.
    *
-   * <p>Progress: wait-free when the set of possible elements is finite (one pass, no writes).
-   * Linearization point: none; the result is weakly consistent, not a snapshot.
+   * <p>Progress: lock-free (one pass, no writes); wait-free only when there are finitely many
+   * possible elements and no two share a key. Linearization point: none; the result is weakly
+   * consistent, not a snapshot.
    *
    * @return a new list
    */
@@ -398,7 +403,8 @@ public final class SplitOrderedSet<T> {
    * Returns the live list as text, sentinels as {@code S<index>} and items as {@code toString}, for
    * the demo and tests. Weakly consistent, like {@link #toList()}.
    *
-   * <p>Progress: wait-free when the set of possible elements is finite. Linearization point: none.
+   * <p>Progress: lock-free; wait-free only when there are finitely many possible elements and no
+   * two share a key. Linearization point: none.
    *
    * @return one string per live node, in list order, starting with {@code S0}
    */

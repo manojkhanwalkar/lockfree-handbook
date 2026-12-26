@@ -1,10 +1,10 @@
 # Example 16: Split-ordered hash set
 
-Package `handbook.ex16_hashset`. Source: `SplitOrderedSet.java`, `Demo.java`.
+Packages `handbook.common.structures` (`SplitOrderedSet.java`, shared with example 25; its tests live in `handbook.ex16_hashset`) and `handbook.ex16_hashset` (`Demo.java`).
 
 ## 1. What you will learn
 
-You will build a hash set that can double its table while other threads are using it, without locks and without moving a single item. The trick is to keep every item in one sorted list and sort it by the *bit-reversed* hash. Progress guarantee: `add` and `remove` are **lock-free**; `contains` never writes and never waits (wait-free when the set of possible elements is finite). The resize is one CAS and blocks nobody. AMP chapter: 13.
+You will build a hash set that can double its table while other threads are using it, without locks and without moving a single item. The trick is to keep every item in one sorted list and sort it by the *bit-reversed* hash. Progress guarantee: `add` and `remove` are **lock-free**; `contains` never writes and never waits (lock-free; wait-free only when there are finitely many possible elements and no two share a key, that is, a hash ignoring its top bit). The resize is one CAS and blocks nobody. AMP chapter: 13.
 
 ## 2. The problem
 
@@ -32,13 +32,13 @@ Uses from `handbook.common`: `Hook` (pause points `add.beforeCas`, `remove.befor
 **Keys.** An item's key is odd, a sentinel's key is even, so they never collide. Keys compare as *unsigned* ints.
 
 ```java
-static int itemKey(int hash) {
+public static int itemKey(int hash) {
   return Integer.reverse(hash | 0x80000000);
 }
-static int sentinelKey(int index) {
+public static int sentinelKey(int index) {
   return Integer.reverse(index);
 }
-static int parent(int index) {
+public static int parent(int index) {
   return index & ~Integer.highestOneBit(index);
 }
 ```
@@ -140,11 +140,11 @@ both then add their item behind S1
 
 ## 7. Why it is correct
 
-*Linearization points:* a successful `add` at its link CAS; a successful `remove` at its marking CAS; an unsuccessful `add` or `remove` at the read in `find` that showed an equal live node or none. `contains` returning true: the read of the mark of an equal node, which was clear. `contains` returning false: not the mark read. It is a point inside the call at which no equal element was present: the moment the last equal node it passed was marked (or the start of the call, if later), or, if it passed none, the read that showed the next larger key or the end. A remover and an adder can replace a node by an equal new one while the reader is on its way, so the mark read alone would be wrong. Sentinel creation and resizing change no element, so they need no point.
+*Linearization points:* a successful `add` at its link CAS; a successful `remove` at its marking CAS; an unsuccessful `add` or `remove` at the read in `find` that showed an equal live node or none. `contains` returning true: the read of the mark of an equal node, which was clear. `contains` returning false: not the mark read. It is a point inside the call at which no equal element was present: the earlier of the read that showed the next larger key or the end, and the moment just before an equal node is linked during the call (the form used for the lock-free list in Herlihy and Shavit). If the walk passed equal nodes, that point is no earlier than the moment the last of them was marked (or the start of the call). A remover and an adder can replace a node by an equal new one while the reader is on its way, so the mark read alone would be wrong; and an equal element can be linked after the walk passed an unequal node, so "the read that showed the larger key" alone would be wrong too. Sentinel creation and resizing change no element, so they need no point.
 
 *Why a resize is invisible:* an add reads the table size once. The table only grows, so the bucket it picks at the old size is an ancestor of the bucket at any later size, and its sentinel is already in the list with a key not larger than the item's. A walk from an ancestor is only longer, never wrong. No item changes position, so no reader can miss one.
 
-*Progress:* `add`, `remove`, `find` and bucket creation retry only when a CAS fails, and a failed CAS means another thread's CAS succeeded: lock-free. A thread frozen after marking, before a link, before a sentinel link, or before the resize CAS blocks nobody: the next `find` unlinks the marked node, the others re-find after a failed CAS, and any other adder that sees the load limit passed makes the same resize CAS (the stale one then fails harmlessly). `contains` writes nothing and retries nothing; it is wait-free when only finitely many elements are possible. With unlimited elements it finishes only if others stop adding ahead of it.
+*Progress:* `add`, `remove`, `find` and bucket creation retry only when a CAS fails, and a failed CAS means another thread's CAS succeeded: lock-free. A thread frozen after marking, before a link, before a sentinel link, or before the resize CAS blocks nobody: the next `find` unlinks the marked node, the others re-find after a failed CAS, and any other adder that sees the load limit passed makes the same resize CAS (the stale one then fails harmlessly). `contains` writes nothing and retries nothing, so it is lock-free: it finishes unless others keep adding nodes ahead of it. It is wait-free only when there are finitely many possible elements and no two of them share a key. If elements share a key, a remove and a re-add of one of them puts a fresh node at the end of the run, and a walk can keep following fresh nodes for as long as others keep doing that (a probe test saw 1,001 steps for one `contains` with two possible elements of one hash).
 
 *ABA:* garbage collection keeps an unlinked node from being reused while a thread holds it.
 
@@ -179,7 +179,7 @@ Notice in scenario 1 that between two lines only sentinels appear: `0 4 2 6` sta
 - **No top bit on item keys.** An item whose reversed hash is even could equal or precede a sentinel key and be lost behind the wrong bucket. Item keys are odd, sentinel keys even.
 - **Signed key comparison.** Sentinel 1 has key `0x80000000`, negative as an `int`; compare with `Integer.compareUnsigned`.
 - **Two sentinels for one bucket.** The loser of a creation race must adopt the winner's node.
-- **Inserting inside a run of equal keys.** New items go at the run's end, so two racing adds of one item hit the same CAS. Inserting at the front lets both succeed and duplicates the item.
+- **Inserting inside a run of equal keys.** New items go at the run's end, so two racing adds of one item hit the same CAS. Stopping at the first node with an equal key, without scanning the run with `equals`, duplicates items, because the later items of the run are never found. Linking at the end of the run also keeps insertion order.
 - **Forgetting the counter on remove.** Add-then-remove cycles would then look like growth and double the table without bound (up to the cap).
 
 ## 10. When to use it

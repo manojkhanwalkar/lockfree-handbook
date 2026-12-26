@@ -83,10 +83,11 @@ public final class MrmwRegister {
 
   /**
    * Writes a value as slot {@code me}. Wait-free: {@code n} layer-1 reads and one layer-1 write,
-   * each wait-free with a fixed bound, so about {@code 2 n^2 + n} cell steps and no loop depending
-   * on other threads. Atomic register semantics: writes are ordered by label (stamp, then id) and
-   * each read goes right after the write whose label it returned. It holds because a write that
-   * starts after another write returned collects that write's label and takes a larger stamp.
+   * each wait-free with a fixed bound, so exactly {@code 2 n^2} cell steps ({@code n} layer-1 reads
+   * of {@code 2n-1} steps each, plus {@code n} cell stores) and no loop depending on other threads.
+   * Atomic register semantics: writes are ordered by label (stamp, then id) and each read goes
+   * right after the write whose label it returned. It holds because a write that starts after
+   * another write returned collects that write's label and takes a larger stamp.
    *
    * @param me this thread's slot {@code 0..n-1}
    * @param value the new value

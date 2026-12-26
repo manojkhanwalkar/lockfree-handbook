@@ -181,7 +181,7 @@ Both used stamp 1. The id decides: (1, 1) is later than (1, 0), so 22 is the val
 
 **Atomicity of `MrmwRegister`.** Order writes by label (stamp, then id) and put each read after the write whose label it returned. A write that starts after another write returned collects that write's label (layer 1 is atomic), so its label is larger. Two overlapping writes may share a stamp, and the id gives them a fixed order. Reads cannot go backwards for the same reason as in layer 1.
 
-**What the tests do and do not show.** `LinChecker` runs 2,000 recorded histories on each register, and a hand-recorded inversion history is rejected for the broken register. On x86 the stress histories rarely hit the narrow window of the broken register, so the deterministic hook test (`realRegisterNeverShowsNewThenOld`) is what catches a missing copy step; the history check is the safety net for other bugs.
+**What the tests do and do not show.** `LinChecker` runs 2,000 recorded histories on each register, and a hand-recorded inversion history is rejected for the broken register. The recorded histories also caught a missing copy step on the 8-CPU test machine (5 of 5 runs, within the first dozen histories), but that depends on timing and is not guaranteed on every machine. The deterministic hook test (`realRegisterNeverShowsNewThenOld`) is the proof that catches it; the history check is a second net.
 
 **Not padded.** The cells are separate small objects and neighbouring ones may share a cache line, so the registers are not tuned against false sharing. They are a teaching construction; the speed is not the point.
 

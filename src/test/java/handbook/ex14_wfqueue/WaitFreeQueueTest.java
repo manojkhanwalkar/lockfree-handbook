@@ -23,6 +23,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class WaitFreeQueueTest {
@@ -148,6 +149,12 @@ class WaitFreeQueueTest {
     assertThrows(IndexOutOfBoundsException.class, () -> q.lastSteps(2));
     assertThrows(IndexOutOfBoundsException.class, () -> q.isPending(-1));
     assertThrows(IllegalArgumentException.class, () -> new WaitFreeQueue<String>(0));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new WaitFreeQueue<String>(WaitFreeQueue.MAX_THREADS + 1));
+    assertThrows(
+        IllegalArgumentException.class, () -> new WaitFreeQueue<String>(Integer.MAX_VALUE));
+    assertThrows(NullPointerException.class, () -> new WaitFreeQueue<String>(2, null));
   }
 
   @Test
@@ -436,5 +443,42 @@ class WaitFreeQueueTest {
     var counting = new Counting(Hook.NONE, 0);
     var q = new WaitFreeQueue<Integer>(2, counting);
     assertThrows(AssertionError.class, () -> q.enqueue(0, 1));
+  }
+
+  /**
+   * Helping is in id order, not oldest first: id 1 announces the older call and freezes; id 0 then
+   * announces a newer call, scans id 0 first and links its own node before the older one.
+   */
+  @Test
+  void helpingIsInIdOrderNotOldestFirst() throws Exception {
+    var reached = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var victim = new AtomicReference<Thread>();
+    Hook hook =
+        point -> {
+          if (point.equals("wfq.afterPublish") && Thread.currentThread() == victim.get()) {
+            reached.countDown();
+            try {
+              release.await();
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          }
+        };
+    var q = new WaitFreeQueue<String>(2, hook);
+    Thread t = new Thread(() -> q.enqueue(1, "older"));
+    t.setDaemon(true);
+    victim.set(t);
+    t.start();
+    try {
+      assertTrue(reached.await(5, java.util.concurrent.TimeUnit.SECONDS));
+      q.enqueue(0, "newer");
+      assertFalse(q.isPending(1), "the newer call must finish the older one before returning");
+      assertEquals("newer", q.dequeue(0));
+      assertEquals("older", q.dequeue(0));
+    } finally {
+      release.countDown();
+      t.join(5_000);
+    }
   }
 }

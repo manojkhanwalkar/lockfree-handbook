@@ -15,8 +15,11 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * 13 is only lock-free, because one unlucky thread can lose every CAS race forever. Here each
  * thread first <em>announces</em> its call in a shared {@code state} array, together with a phase
  * number (a ticket: later calls get bigger numbers). Then it helps every announced call whose phase
- * is not larger than its own, oldest first by ticket, itself included. A call that is announced is
- * therefore finished by someone within a number of steps that depends only on the thread count.
+ * is not larger than its own, in id order (as the paper does; not oldest first), itself included. A
+ * call returns only when every call pending with a phase not larger than its own is finished. So a
+ * call that is announced is finished by someone within a number of steps that depends only on the
+ * thread count (the paper's argument; the tests measure {@code 4n + 8}, which is not a proof, see
+ * {@link #enqueue}).
  *
  * <pre>
  *   state[0] = Op(phase 7, pending, enqueue, node d)       announced, not yet linked
@@ -39,6 +42,9 @@ public final class WaitFreeQueue<T> {
 
   /** Cells between two slots of the per-thread arrays, so no two threads share a cache line. */
   private static final int STRIDE = 16;
+
+  /** Largest thread count: keeps {@code (threads + 2) * STRIDE} within an int array size. */
+  public static final int MAX_THREADS = 1 << 20;
 
   /**
    * A list node. {@code next} moves from null to a successor once (by CAS). {@code deqId} moves
@@ -81,7 +87,8 @@ public final class WaitFreeQueue<T> {
   /**
    * Creates an empty queue for the given number of threads with no pause points.
    *
-   * @param threads how many thread ids may call, at least 1
+   * @param threads how many thread ids may call, at least 1 and at most {@link #MAX_THREADS}
+   * @throws IllegalArgumentException if {@code threads} is out of range
    */
   public WaitFreeQueue(int threads) {
     this(threads, Hook.NONE);
@@ -90,15 +97,18 @@ public final class WaitFreeQueue<T> {
   /**
    * Creates an empty queue.
    *
-   * @param threads how many thread ids may call, at least 1
+   * @param threads how many thread ids may call, at least 1 and at most {@link #MAX_THREADS}
    * @param hook called at {@code wfq.afterPublish} (right after a call is announced), {@code
    *     wfq.afterLink} (right after a link CAS succeeds) and {@code wfq.step} (once per helping
    *     loop iteration); use {@link Hook#NONE} in production
+   * @throws NullPointerException if {@code hook} is null
+   * @throws IllegalArgumentException if {@code threads} is out of range
    */
   public WaitFreeQueue(int threads, Hook hook) {
-    if (threads < 1) {
-      throw new IllegalArgumentException("threads must be at least 1");
+    if (threads < 1 || threads > MAX_THREADS) {
+      throw new IllegalArgumentException("threads must be in 1.." + MAX_THREADS);
     }
+    Objects.requireNonNull(hook, "hook");
     this.threads = threads;
     this.hook = hook;
     Node<T> dummy = new Node<>(null, -1);
@@ -157,8 +167,8 @@ public final class WaitFreeQueue<T> {
    * qualifier as {@link #enqueue}. Linearization points: for an item, the successful CAS of the
    * removed dummy's {@code deqId} from -1 to this call's id (a helper may execute it); for an empty
    * queue, the read of {@code head.next} that returned null in the helping iteration whose CAS then
-   * finished this call (that iteration started after this call was announced, because a helper only
-   * helps calls announced before its own announcement).
+   * finished this call (that iteration began with {@code stillPending}, which read this call as
+   * announced, so the read of {@code head.next} came after the announcement).
    *
    * @param me this thread's id, {@code 0..threads-1}
    * @return the oldest item, or {@code null} if the queue was empty
@@ -190,6 +200,7 @@ public final class WaitFreeQueue<T> {
    *
    * @param me a thread id
    * @return the iteration count
+   * @throws IndexOutOfBoundsException if {@code me} is not a valid id
    */
   public int lastSteps(int me) {
     Objects.checkIndex(me, threads);
@@ -203,6 +214,7 @@ public final class WaitFreeQueue<T> {
    *
    * @param me a thread id
    * @return true if that thread's latest call is announced and not yet finished
+   * @throws IndexOutOfBoundsException if {@code me} is not a valid id
    */
   public boolean isPending(int me) {
     Objects.checkIndex(me, threads);
@@ -237,8 +249,9 @@ public final class WaitFreeQueue<T> {
 
   /**
    * HELPING: scans the array once, in id order, and helps each call that is pending with a phase
-   * not larger than {@code phase}. A call with a larger phase was announced after ours, so it need
-   * not be waited for; it will help us first when it scans.
+   * not larger than {@code phase}. Id order, not oldest first: a newer call with a lower id may
+   * link its own operation before an older pending one. A call with a larger phase need not be
+   * waited for; it will help us when it scans.
    */
   private void help(int me, long phase) {
     for (int id = 0; id < threads; id++) {

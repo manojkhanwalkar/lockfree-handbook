@@ -100,7 +100,8 @@ public final class Demo {
           "thread 0 announced enqueue(frozen) and froze; pending=" + queue.isPending(0));
       check(queue.isPending(0), "the frozen call must still be pending");
 
-      // Thread 1 announces a later call. Its ticket is larger, so it first helps thread 0's call.
+      // Thread 1 announces a later call. Its ticket is larger, so it must finish thread 0's call
+      // before it returns; it helps thread 0 first only because id 0 < 1 (help scans in id order).
       queue.enqueue(1, "helper");
       System.out.println(
           "thread 1 enqueued helper; thread 0's call pending="

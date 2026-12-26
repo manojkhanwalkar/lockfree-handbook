@@ -12,7 +12,7 @@ Example 13 is lock-free: some call always finishes. But one unlucky thread can l
 
 ## 3. The idea
 
-Picture a bakery with ticket numbers. You take a ticket (a *phase*, one higher than any ticket so far), write your order on a board (the `state` array), and before you leave you cook every order on the board whose ticket is not newer than yours, in board order. Even if you are slow, newer customers cook your order before theirs, so your order is done within a bounded amount of work.
+Picture a bakery with ticket numbers. You take a ticket (a *phase*, one higher than any ticket so far), write your order on a board (the `state` array), and before you leave you cook every order on the board whose ticket is not newer than yours, in board order (by id, not by ticket). A customer does not leave until every order with a ticket not newer than theirs is done, so even if you are slow, newer customers finish your order before they leave, and your order is done within a bounded amount of work.
 
 The list part is the same as example 13: a dummy node, `head` at the dummy, `tail` at the last node or one behind.
 
@@ -114,9 +114,9 @@ resumes: help finds nothing pending, returns
 
 ## 7. Why it is correct
 
-*Linearization points:* an enqueue at the successful CAS of the last node's `next` (any thread may run it, always between the call's announcement and its return); a dequeue that returns an item at the successful CAS of `deqId` on the removed dummy; an empty dequeue at the read of `head.next` returning null in the iteration whose CAS finished the call. That read happens after the announcement because a helper only helps calls announced before its own announcement, and a later call always gets a larger phase. FIFO follows as in example 13: `next` goes from null once, and `head` moves along the links.
+*Linearization points:* an enqueue at the successful CAS of the last node's `next` (any thread may run it, always between the call's announcement and its return); a dequeue that returns an item at the successful CAS of `deqId` on the removed dummy; an empty dequeue at the read of `head.next` returning null in the iteration whose CAS finished the call. That read happens after the announcement because the iteration began with `stillPending`, which read the call as announced. FIFO follows as in example 13: `next` goes from null once, and `head` moves along the links.
 
-*Progress:* a call announces itself and then scans `n` slots. Each helped call needs a few iterations, plus a few more for each other call that can be linked or claimed ahead of it, and a newer call helps older calls first, so by the paper's argument no other thread gets ahead of a given call more than a bounded number of times. The tests assert `4n + 8` helping iterations per call; it is a measured margin, not a proof: with all other threads frozen after announcing, the running thread needs exactly `n` iterations. Two limits on the claim: it holds for a fixed set of ids with one live thread per id, and it counts loop iterations, not allocation or garbage-collection pauses.
+*Progress:* a call announces itself and then scans `n` slots. Each helped call needs a few iterations, plus a few more for each other call that can be linked or claimed ahead of it, and a call returns only when every pending call with a phase not larger than its own is finished (helping is in id order, so a newer call with a lower id may link its own operation first), so by the paper's argument no other thread gets ahead of a given call more than a bounded number of times. The tests assert `4n + 8` helping iterations per call; it is a measured margin, not a proof: with all other threads frozen after announcing, the running thread needs exactly `n` iterations. Two limits on the claim: it holds for a fixed set of ids with one live thread per id, and it counts loop iterations, not allocation or garbage-collection pauses.
 
 ## 8. Run it
 

@@ -49,12 +49,12 @@ public final class WaitFreeUniversal<S, R> {
      * Position in the log, or 0 while the node is not yet in it. Written (by any thread) only after
      * the predecessor's {@code next}; volatile so a reader that sees it sees that link.
      */
-    volatile int seq;
+    volatile long seq;
 
     /** The decided successor, copied from {@code consensus} so replay needs no CAS cell. */
     volatile Node<S, R> next;
 
-    Node(Function<S, R> op, int seq, Hook hook) {
+    Node(Function<S, R> op, long seq, Hook hook) {
       this.op = op;
       this.seq = seq;
       this.consensus = new OneShotCas<>(hook);
@@ -100,6 +100,11 @@ public final class WaitFreeUniversal<S, R> {
    * @throws IllegalArgumentException if {@code n < 1}
    */
   public WaitFreeUniversal(int n, Supplier<S> factory, Hook hook) {
+    this(n, factory, hook, 1);
+  }
+
+  /** Test seam: starts the log at position {@code firstSeq}, to reach large positions quickly. */
+  WaitFreeUniversal(int n, Supplier<S> factory, Hook hook, long firstSeq) {
     if (n < 1) {
       throw new IllegalArgumentException("n must be at least 1");
     }
@@ -112,14 +117,20 @@ public final class WaitFreeUniversal<S, R> {
     state = new Object[cells];
     replayed = new Object[cells];
     iterations = new int[cells];
-    // One sentinel with seq 1 is every thread's announcement, head and replay position.
-    Node<S, R> sentinel = new Node<>(null, 1, hook);
+    // One sentinel (seq 1 unless the test seam says otherwise) is every thread's announcement, head
+    // and replay position.
+    Node<S, R> sentinel = new Node<>(null, firstSeq, hook);
     for (int i = 0; i < count; i++) {
       announce.set(slot(i), sentinel);
       head.set(slot(i), sentinel);
       state[slot(i)] = factory.get();
       replayed[slot(i)] = sentinel;
     }
+  }
+
+  /** Length of the per-thread arrays; tests check the padding at the far end. */
+  int capacity() {
+    return announce.length();
   }
 
   /** Array index of thread {@code i}: slot 0 is one stride in, away from the array header. */
@@ -155,7 +166,9 @@ public final class WaitFreeUniversal<S, R> {
     Objects.requireNonNull(op, "op");
     int mySlot = slot(me);
     Node<S, R> mine = new Node<>(op, 0, hook);
-    // Step 1: announce. From now on any thread that reaches a position owned by me may append mine.
+    // Step 1: announce, before reading the log position in step 2. The n + 1 bound relies on this
+    // order: any decision made after the announcement is then seen by the read or counted as an
+    // iteration. From now on any thread that reaches a position owned by me may append mine.
     announce.set(mySlot, mine);
     hook.at("universal.afterAnnounce");
     // Step 2: start from the highest node any thread has reached, so the loop does not re-walk
@@ -170,7 +183,7 @@ public final class WaitFreeUniversal<S, R> {
       Node<S, R> before = head.get(mySlot);
       // HELPING: the position being filled is before.seq + 1; its owner is that number mod n.
       // If the owner has a pending node, propose it instead of mine.
-      Node<S, R> owner = announce.get(slot((before.seq + 1) % count));
+      Node<S, R> owner = announce.get(slot((int) ((before.seq + 1) % count)));
       Node<S, R> prefer = owner.seq == 0 ? owner : mine;
       // LINEARIZATION POINT: the node chosen here (whoever proposed it) becomes the successor.
       Node<S, R> after = before.consensus.decide(prefer);
@@ -212,12 +225,22 @@ public final class WaitFreeUniversal<S, R> {
     R result = null;
     while (at != mine) {
       at = at.next;
-      R r = at.op.apply(mine0);
-      if (at == mine) {
-        result = r;
+      // Save the position first: an operation that throws is still in the log, so it must not be
+      // replayed again, by this thread or any other.
+      replayed[mySlot] = at;
+      try {
+        R r = at.op.apply(mine0);
+        if (at == mine) {
+          result = r;
+        }
+      } catch (RuntimeException e) {
+        // Another thread's operation threw: its caller gets the exception, not this one. The
+        // state change it made before throwing is the same on every thread's copy.
+        if (at == mine) {
+          throw e;
+        }
       }
     }
-    replayed[mySlot] = at;
     return result;
   }
 
@@ -226,6 +249,14 @@ public final class WaitFreeUniversal<S, R> {
    * + 1}; the tests assert it.
    *
    * <p><b>Progress:</b> wait-free; one plain read, so call it only from thread {@code me}.
+   *
+   * <p><b>Linearization point:</b> none; it is a statistic about this thread's own last call, not
+   * an operation on the shared object.
+   *
+   * <p><b>Why the bound holds:</b> see {@link #apply}: after the announcement every position's
+   * owner proposes the pending node of thread {@code s mod n}, so it is chosen within {@code n}
+   * positions. A call whose node a helper already appended before this thread entered the loop
+   * reports 0.
    *
    * @param me the thread number
    * @return the iteration count of that thread's most recent {@link #apply}, 0 before the first

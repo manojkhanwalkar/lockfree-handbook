@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import handbook.common.Config;
 import handbook.common.Conservation;
+import handbook.common.Hook;
 import handbook.common.LinChecker;
 import handbook.common.Slots;
 import handbook.common.StallTest;
@@ -17,6 +18,7 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -73,24 +75,94 @@ class WaitFreeUniversalTest {
 
   @Test
   void sequentialBehaviourMatchesTheWrappedObject() {
-    var q = queue(2);
-    assertNull(dequeue(q, 0));
-    for (int i = 0; i < 50; i++) {
-      enqueue(q, i % 2, i);
-    }
-    // Two different threads see the one log: order is the order of the calls.
-    for (int i = 0; i < 50; i++) {
-      assertEquals(i, dequeue(q, (i + 1) % 2));
-    }
-    assertNull(dequeue(q, 1));
+    assertTimeoutPreemptively(
+        TIMEOUT,
+        () -> {
+          var q = queue(2);
+          assertNull(dequeue(q, 0));
+          for (int i = 0; i < 50; i++) {
+            enqueue(q, i % 2, i);
+          }
+          // Two different threads see the one log: order is the order of the calls.
+          for (int i = 0; i < 50; i++) {
+            assertEquals(i, dequeue(q, (i + 1) % 2));
+          }
+          assertNull(dequeue(q, 1));
+        });
   }
 
   @Test
   void soloCallNeedsOneIteration() {
-    var q = queue(4);
-    enqueue(q, 2, 1);
-    assertEquals(1, q.lastIterations(2));
-    assertEquals(0, q.lastIterations(0));
+    assertTimeoutPreemptively(
+        TIMEOUT,
+        () -> {
+          var q = queue(4);
+          enqueue(q, 2, 1);
+          assertEquals(1, q.lastIterations(2));
+          assertEquals(0, q.lastIterations(0));
+        });
+  }
+
+  @Test
+  void anOperationThatThrowsIsLoggedOnceAndNobodyDriftsOrFails() {
+    assertTimeoutPreemptively(
+        TIMEOUT,
+        () -> {
+          var q = queue(2);
+          // Thread 1 pops an empty deque: the op throws for its caller only.
+          assertThrows(NoSuchElementException.class, () -> q.apply(1, ArrayDeque::pop));
+          enqueue(q, 0, 1);
+          enqueue(q, 0, 2);
+          // Thread 1 replays 1 and 2 first, then its own op, which changes the state and throws.
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  q.apply(
+                      1,
+                      s -> {
+                        s.add(99);
+                        throw new IllegalStateException("boom");
+                      }));
+          // Thread 0 replays the throwing node as someone else's: no exception, no double apply.
+          enqueue(q, 0, 3);
+          // Thread 1 must not replay 1, 2 or 99 a second time.
+          List<Integer> seenByThread1 = new ArrayList<>();
+          for (Integer got = dequeue(q, 1); got != null; got = dequeue(q, 1)) {
+            seenByThread1.add(got);
+          }
+          assertEquals(List.of(1, 2, 99, 3), seenByThread1);
+          enqueue(q, 0, 4);
+          assertEquals(4, dequeue(q, 1));
+        });
+  }
+
+  @Test
+  void positionsPastTwoToThe31DoNotWrap() {
+    assertTimeoutPreemptively(
+        TIMEOUT,
+        () -> {
+          int threads = 3;
+          // Start just below the int range's end; 200 calls per thread cross it.
+          var q =
+              new WaitFreeUniversal<ArrayDeque<Integer>, Integer>(
+                  threads, ArrayDeque::new, Hook.NONE, Integer.MAX_VALUE - 50L);
+          var worst = new AtomicInteger();
+          Workers.run(
+              threads,
+              Duration.ofSeconds(20),
+              id -> {
+                for (int i = 0; i < 200; i++) {
+                  enqueue(q, id, id * 1000 + i);
+                  worst.accumulateAndGet(q.lastIterations(id), Math::max);
+                }
+              });
+          int total = 0;
+          while (dequeue(q, 0) != null) {
+            total++;
+          }
+          assertEquals(threads * 200, total);
+          assertTrue(worst.get() <= threads + 1, "a call needed " + worst + " > n + 1 iterations");
+        });
   }
 
   @Test
@@ -107,6 +179,9 @@ class WaitFreeUniversalTest {
   void slotsArePaddedAtBothEnds() {
     assertEquals(WaitFreeUniversal.STRIDE, WaitFreeUniversal.slot(0));
     assertEquals(WaitFreeUniversal.STRIDE, WaitFreeUniversal.slot(5) - WaitFreeUniversal.slot(4));
+    // Far end: a full stride of padding after the last thread's cell.
+    var q = queue(4);
+    assertTrue(q.capacity() >= WaitFreeUniversal.slot(3) + WaitFreeUniversal.STRIDE);
   }
 
   @Test

@@ -109,6 +109,21 @@ public final class Demo {
   }
 
   /**
+   * The body of the helper thread: B then C, each result stored in {@code out}. Any failure is
+   * stored in {@code failure[0]} so the caller can name the real cause after the join.
+   */
+  static Runnable followUpCalls(NetworkCounter counter, long[] out, Throwable[] failure) {
+    return () -> {
+      try {
+        out[0] = counter.next(1);
+        out[1] = counter.next(0);
+      } catch (Throwable t) {
+        failure[0] = t;
+      }
+    };
+  }
+
+  /**
    * Scenario 2: width 2. A takes wire 0 and is frozen before its counter. B takes wire 1 and
    * returns 1. C starts after B returned, takes wire 0 and returns 0. B finished before C began,
    * yet B's ticket is larger, so no order of one-at-a-time calls explains this run.
@@ -136,17 +151,13 @@ public final class Demo {
       // Only one thread may freeze (maxFrozen 1), so B and C pass the hook. They run on a helper
       // thread so that a regression that blocks them fails the check below instead of hanging.
       long[] bc = {-1, -1};
-      Thread helper =
-          new Thread(
-              () -> {
-                bc[0] = counter.next(1);
-                bc[1] = counter.next(0);
-              },
-              "B-then-C");
+      Throwable[] helperFailure = new Throwable[1];
+      Thread helper = new Thread(followUpCalls(counter, bc, helperFailure), "B-then-C");
       helper.setDaemon(true);
       helper.start();
       helper.join(LIMIT.toMillis());
       check(!helper.isAlive(), "B and C were blocked by the frozen A");
+      check(helperFailure[0] == null, "B or C failed: " + helperFailure[0]);
       long b = bc[0];
       long c = bc[1];
       System.out.println("A is frozen on wire 0; B finishes on wire 1 and returns " + b);

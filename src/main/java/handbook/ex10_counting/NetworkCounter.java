@@ -23,8 +23,13 @@ public final class NetworkCounter {
   /** Longs between two wire counters: 16 longs = 128 bytes, two cache lines. */
   private static final int STRIDE = 16;
 
+  /** The network width; written once in the constructor, read by every call. Final. */
   private final int width;
+
+  /** The balancer network; built in the constructor, shared by all threads. Final. */
   private final Bitonic network;
+
+  /** The pause points; written once in the constructor, read by {@code next}. Final. */
   private final Hook hook;
 
   /**
@@ -57,7 +62,11 @@ public final class NetworkCounter {
     this.wires = new AtomicLongArray((width + 2) * STRIDE);
   }
 
-  /** Returns the network width. */
+  /**
+   * Returns the network width.
+   *
+   * <p>Progress: wait-free. Linearization point: the read of the final field {@code width}.
+   */
   public int width() {
     return width;
   }

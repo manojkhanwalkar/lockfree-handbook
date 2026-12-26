@@ -29,6 +29,13 @@ class DemoTest {
   }
 
   @Test
+  void helperThreadFailureIsCapturedSoTheCauseIsNamed() {
+    Throwable[] failure = new Throwable[1];
+    Demo.followUpCalls(null, new long[2], failure).run();
+    assertTrue(failure[0] instanceof NullPointerException);
+  }
+
+  @Test
   void failedCheckIsReportedAsFalseNotAnExit() {
     assertFalse(Demo.guarded(() -> Demo.check(false, "boom")));
     assertTrue(Demo.guarded(() -> Demo.check(true, "fine")));

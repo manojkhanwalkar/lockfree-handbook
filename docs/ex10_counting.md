@@ -33,7 +33,7 @@ From `handbook.common` it uses `Hook`; the tests and Demo also use `StallTest`, 
 **Balancer.traverse** (verbatim):
 
 ```java
-public int traverse() {
+  public int traverse() {
     // LINEARIZATION POINT: the fetch-and-add orders this arrival among all others. Even previous
     // values go to the top, odd ones to the bottom, so the outputs alternate exactly.
     return toggle.getAndIncrement(PAD) & 1;
@@ -45,7 +45,7 @@ The first arrival gets an even previous value and goes to the top, the second go
 **Merger.traverse** (verbatim):
 
 ```java
-public int traverse(int in) {
+  public int traverse(int in) {
     if (in < 0 || in >= width) {
       throw new IndexOutOfBoundsException("input wire " + in + " not in [0, " + width + ")");
     }
@@ -66,7 +66,7 @@ The top half of the inputs sends even wires to `half[0]` and odd wires to `half[
 **Bitonic.traverse** (verbatim):
 
 ```java
-public int traverse(int in) {
+  public int traverse(int in) {
     if (in < 0 || in >= width) {
       throw new IndexOutOfBoundsException("input wire " + in + " not in [0, " + width + ")");
     }
@@ -83,7 +83,7 @@ public int traverse(int in) {
 **NetworkCounter.next** (verbatim):
 
 ```java
-public long next(int input) {
+  public long next(int input) {
     // Cross the network: a fixed number of balancer steps, none waits for another thread.
     int wire = network.traverse(input);
     // Test hook: a stall test may freeze us here. We hold no lock and no turn, so nobody waits.
@@ -101,11 +101,15 @@ The hook sits after the whole network and before the ticket, the point where a t
 Width 4 has six balancers in three layers (two in the first layer, then the merger's two half-size mergers, then its output layer of two):
 
 ```
- in0 --[B1]--+--[M0]--+
- in1 --[B1]--+        +--[L0]-- out 0,1
- in2 --[B2]--+--[M1]--+--[L1]-- out 2,3
- in3 --[B2]--+
+ B1 out0 -> merger input 0 -> M0 \
+ B1 out1 -> merger input 1 -> M1  >-- M0 top, M1 top --> L0 --> wires 0 and 1
+ B2 out0 -> merger input 2 -> M1  >-- M0 bottom, M1 bottom --> L1 --> wires 2 and 3
+ B2 out1 -> merger input 3 -> M0 /
 ```
+
+B1 and B2 are the first-layer balancers (the two width-2 networks). Each feeds both M0 and M1
+(inputs 0 and 3 go to M0, inputs 1 and 2 go to M1), and both M0 and M1 feed both L0 and L1: the top
+output of each goes to L0 and the bottom output of each goes to L1.
 
 Two threads at width 2 (the single balancer, then two wire counters):
 
@@ -156,5 +160,5 @@ The closest JDK class is `java.util.concurrent.atomic.LongAdder`, which stripes 
 ## 11. Try it yourself
 
 1. Change the width in `Demo` from 8 to 2 and 32 and look at how the exit counts change.
-2. Remove the `STRIDE` padding in `NetworkCounter` (set it to 1) and compare throughput of 8 threads; the Demo's numbers are indicative only.
+2. Remove the `STRIDE` padding in `NetworkCounter` (set it to 1) and time 8 threads doing a fixed number of calls yourself (the Demo prints no timing); expect noisy numbers that depend on your machine.
 3. In a scratch copy, swap `half[1 - in % 2]` for `half[in % 2]` in `Merger` and see which test fails first.

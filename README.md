@@ -15,7 +15,7 @@ The foundation is in place: the Maven build with Google Java Style gates, the sh
 | 1 | Progress guarantees side by side | All four compared | 3 | `java -cp target/classes handbook.ex01_progress.Demo` | [guide](docs/ex01_progress.md), done |
 | 2 | Single-producer single-consumer ring | Wait-free | 3 | `java -cp target/classes handbook.ex02_spsc.Demo` | [guide](docs/ex02_spsc.md), done |
 | 3 | Building stronger registers | Wait-free | 4 | `java -cp target/classes handbook.ex03_registers.Demo` | [guide](docs/ex03_registers.md), done |
-| 4 | Atomic snapshot | Wait-free | 4 | `java -cp target/classes handbook.ex04_snapshot.Demo` | planned |
+| 4 | Atomic snapshot | Wait-free | 4 | `java -cp target/classes handbook.ex04_snapshot.Demo` | [guide](docs/ex04_snapshot.md), done |
 | 5 | Consensus | Wait-free | 5 | `java -cp target/classes handbook.ex05_consensus.Demo` | planned |
 | 6 | Lock-free universal construction | Lock-free | 6 | `java -cp target/classes handbook.ex06_universal_lf.Demo` | planned |
 | 7 | Wait-free universal construction | Wait-free | 6 | `java -cp target/classes handbook.ex07_universal_wf.Demo` | planned |

@@ -34,6 +34,9 @@ public interface PooledStack<T> {
    * nodes one by one while others may change them. It follows at most {@code MAX_SNAPSHOT + 1}
    * nodes, so a corrupted list that loops cannot hang it.
    *
+   * <p>Progress: wait-free (at most {@code MAX_SNAPSHOT + 1} reads); not linearizable, display
+   * only.
+   *
    * @return up to {@code MAX_SNAPSHOT + 1} values, top first
    */
   List<T> snapshot();
@@ -41,12 +44,17 @@ public interface PooledStack<T> {
   /**
    * Returns how many nodes were ever allocated; a push that reuses a pooled node does not add one.
    *
+   * <p>Progress: wait-free (one read); the value is only a counter read, for the demo.
+   *
    * @return the number of nodes allocated so far
    */
   int nodesAllocated();
 
   /**
    * Describes the stack for the demo, for example {@code top -> a -> b}.
+   *
+   * <p>Progress: wait-free, bounded like {@link #snapshot()}; not linearizable, the picture is the
+   * point.
    *
    * @return a one-line picture of {@link #snapshot()}
    */

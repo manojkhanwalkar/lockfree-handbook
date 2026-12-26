@@ -126,8 +126,8 @@ What to notice: after the victim resumes, the broken stack shows `b` on top alth
 
 - **Blaming ABA on all lock-free stacks:** with a fresh node per push and garbage collection (example 11) the problem cannot arise.
 - **Recycling a node while another thread may still read it:** that is exactly the window ABA needs.
-- **Reading the stamp and the node separately:** use `get(stamp)` so both come from one read.
-- **Forgetting to bump the stamp on push:** a pop that sees a recycled node would then match again.
+- **Reading the stamp and the node separately:** a general habit to avoid; use `get(stamp)` so both come from one read. This algorithm happens to tolerate it, so do not expect a test to catch it.
+- **Thinking the stamp must change on both push and pop:** a node can come back to the top only through at least one push and one pop, so bumping on either alone also prevents ABA in a stack. Bumping on both is this example's choice, and the stamp-count tests pin it.
 - **Assuming the stamp can never wrap:** a 32-bit stamp is a limit, not a proof.
 
 ## 10. When to use it

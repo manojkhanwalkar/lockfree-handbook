@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicStampedReference;
  * <p>Limit: the stamp is a 32-bit int and wraps after 2^32 successful operations; ABA is then
  * possible again, but only if a thread stays frozen across exactly a multiple of 2^32 operations.
  * {@code AtomicStampedReference} allocates a small pair object per successful CAS, so this version
- * is slower than example 11; the price of node reuse is paid elsewhere.
+ * may be slower than example 11; not measured.
  *
  * <p>Guide: {@code docs/ex09_aba.md}. AMP chapter 10.
  *
@@ -113,6 +113,7 @@ public final class PooledStackStamped<T> implements PooledStack<T> {
       // popped and reused since our read, the stamp is different and this fails.
       if (top.compareAndSet(seen, below, stamp[0], stamp[0] + 1)) {
         T value = seen.value;
+        seen.value = null; // only the CAS winner owns seen; stale readers read value after a win
         pool.add(seen);
         return value;
       }

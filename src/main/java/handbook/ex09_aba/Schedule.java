@@ -42,7 +42,8 @@ final class Schedule {
    * @param make builds the stack around the hook that freezes the victim
    * @param log receives one line per step
    * @return the outcome
-   * @throws AssertionError if the victim never freezes or never finishes within five seconds
+   * @throws AssertionError if the victim never freezes, or the rival or the victim does not finish
+   *     within five seconds
    */
   static Outcome run(Function<Hook, PooledStack<String>> make, Consumer<String> log) {
     var gate = new StallTest.Gate("pop.afterReadNext", 1);
@@ -66,19 +67,37 @@ final class Schedule {
     victim.setDaemon(true);
     victim.start();
     List<String> rival = new ArrayList<>();
+    AtomicReference<Throwable> rivalFailure = new AtomicReference<>();
+    // The rival steps run on a helper so that a stack that blocks the rival while the victim is
+    // frozen (a lock held across the stall) fails with a named assertion instead of hanging.
+    Thread rivalThread =
+        new Thread(
+            () -> {
+              try {
+                rival.add(stack.pop());
+                log.accept("rival pops " + rival.get(0) + ":          " + stack.describe());
+                rival.add(stack.pop());
+                log.accept("rival pops " + rival.get(1) + ":          " + stack.describe());
+                stack.push("x");
+                log.accept("rival pushes x (reuses a): " + stack.describe());
+              } catch (Throwable t) {
+                rivalFailure.set(t);
+              }
+            },
+            "rival");
+    rivalThread.setDaemon(true);
     try {
       if (!awaitFrozen(gate, WAIT)) {
         throw new AssertionError("the victim never reached pop.afterReadNext");
       }
       log.accept("victim read top=a, next=b and is frozen");
-      rival.add(stack.pop());
-      log.accept("rival pops " + rival.get(0) + ":          " + stack.describe());
-      rival.add(stack.pop());
-      log.accept("rival pops " + rival.get(1) + ":          " + stack.describe());
-      stack.push("x");
-      log.accept("rival pushes x (reuses a): " + stack.describe());
+      rivalThread.start();
+      joinRival(rivalThread);
     } finally {
       gate.release();
+    }
+    if (rivalFailure.get() != null) {
+      throw new AssertionError("rival failed: " + rivalFailure.get(), rivalFailure.get());
     }
     join(victim, WAIT.toMillis());
     if (failure.get() != null) {
@@ -105,6 +124,20 @@ final class Schedule {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new AssertionError("interrupted", e);
+    }
+  }
+
+  private static void joinRival(Thread rival) {
+    try {
+      rival.join(WAIT.toMillis());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError("interrupted", e);
+    }
+    if (rival.isAlive()) {
+      throw new AssertionError(
+          "the rival is blocked while the victim is frozen: the stack holds a lock across the"
+              + " stall");
     }
   }
 

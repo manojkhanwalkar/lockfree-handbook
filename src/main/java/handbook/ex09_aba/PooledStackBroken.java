@@ -117,6 +117,8 @@ public final class PooledStackBroken<T> implements PooledStack<T> {
       // LINEARIZATION POINT: when this CAS succeeds the value has left the stack.
       if (top.compareAndSet(seen, below)) {
         T value = seen.value;
+        // The pooled node keeps its value (retention until reused): the demo needs a stale pop to
+        // read the reused node's value, so it is not cleared here.
         pool.add(seen); // only the successful popper recycles a node
         return value;
       }

@@ -55,9 +55,54 @@ class PooledStackTest {
 
   // ---- the scripted schedule ----
 
+  /** Runs a schedule under a hard time limit so a hang is a named failure, not a stuck build. */
+  private static Schedule.Outcome timed(java.util.function.Supplier<Schedule.Outcome> run) {
+    return assertTimeoutPreemptively(Duration.ofSeconds(30), run::get);
+  }
+
+  /**
+   * A stack that holds its monitor across the stall: the rival is blocked while the victim waits.
+   */
+  private static final class Locking implements PooledStack<String> {
+    private final PooledStackBroken<String> inner;
+
+    Locking(Hook hook) {
+      inner = new PooledStackBroken<>(hook);
+    }
+
+    @Override
+    public void push(String value) {
+      synchronized (this) {
+        inner.push(value);
+      }
+    }
+
+    @Override
+    public synchronized String pop() {
+      return inner.pop();
+    }
+
+    @Override
+    public List<String> snapshot() {
+      return inner.snapshot();
+    }
+
+    @Override
+    public int nodesAllocated() {
+      return inner.nodesAllocated();
+    }
+  }
+
+  @Test
+  void scheduleFailsByNameWhenTheStackBlocksTheRivalWhileTheVictimIsFrozen() {
+    var e =
+        assertThrows(AssertionError.class, () -> timed(() -> Schedule.run(Locking::new, l -> {})));
+    assertTrue(e.getMessage().contains("rival is blocked"), e.getMessage());
+  }
+
   @Test
   void brokenStackIsCorruptedByTheScriptedSchedule() {
-    var out = Schedule.run(PooledStackBroken::new, line -> {});
+    var out = timed(() -> Schedule.run(PooledStackBroken::new, line -> {}));
     assertEquals(3, out.nodesAllocated(), "the push of x must reuse a pooled node");
     assertEquals(List.of("a", "b"), out.rivalPops());
     assertEquals("x", out.victimResult(), "the stale pop returns the reused node's value");
@@ -69,14 +114,14 @@ class PooledStackTest {
   @Test
   void brokenCorruptionIsRepeatableEveryTime() {
     for (int i = 0; i < 50; i++) {
-      var out = Schedule.run(PooledStackBroken::new, line -> {});
+      var out = timed(() -> Schedule.run(PooledStackBroken::new, line -> {}));
       assertEquals(List.of("b", "c"), out.drained(), "run " + i);
     }
   }
 
   @Test
   void stampedStackRejectsTheStaleCasAndRetries() {
-    var out = Schedule.run(PooledStackStamped::new, line -> {});
+    var out = timed(() -> Schedule.run(PooledStackStamped::new, line -> {}));
     assertEquals(3, out.nodesAllocated(), "the same reuse happens as in the broken run");
     assertEquals(List.of("a", "b"), out.rivalPops());
     assertEquals("x", out.victimResult());
@@ -87,7 +132,7 @@ class PooledStackTest {
   @Test
   void scheduleLogsEveryStep() {
     List<String> lines = new ArrayList<>();
-    Schedule.run(PooledStackStamped::new, lines::add);
+    timed(() -> Schedule.run(PooledStackStamped::new, lines::add));
     assertEquals(7, lines.size());
     assertTrue(lines.get(0).contains("top -> a -> b -> c"), lines.get(0));
     assertTrue(lines.get(4).contains("top -> x -> c"), lines.get(4));
@@ -268,9 +313,13 @@ class PooledStackTest {
     try {
       assertTimeoutPreemptively(
           Duration.ofSeconds(10), () -> assertTrue(gate.awaitFrozen(Duration.ofSeconds(5))));
-      s.pop();
-      s.pop();
-      s.push("x");
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(10),
+          () -> {
+            s.pop();
+            s.pop();
+            s.push("x");
+          });
     } catch (Throwable t) {
       throw new AssertionError(t);
     } finally {

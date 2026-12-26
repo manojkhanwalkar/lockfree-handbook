@@ -20,7 +20,9 @@ import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 class LockFreeListSetTest {
@@ -209,7 +211,7 @@ class LockFreeListSetTest {
     for (int k = 1; k <= 3; k++) {
       set.add(k);
     }
-    Thread victim = daemon(() -> set.remove(2));
+    var victim = daemon(() -> set.remove(2));
     try {
       assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
       assertFalse(set.contains(2), "a marked node is already removed");
@@ -219,8 +221,7 @@ class LockFreeListSetTest {
     } finally {
       gate.release();
     }
-    victim.join(5_000);
-    assertFalse(victim.isAlive());
+    assertTrue(victim.join(), "the frozen remove still succeeded");
   }
 
   @Test
@@ -230,7 +231,7 @@ class LockFreeListSetTest {
     for (int k = 1; k <= 3; k++) {
       set.add(k);
     }
-    Thread victim = daemon(() -> set.remove(2));
+    var victim = daemon(() -> set.remove(2));
     try {
       assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
       assertTimeoutPreemptively(Duration.ofSeconds(5), () -> set.add(4));
@@ -242,8 +243,7 @@ class LockFreeListSetTest {
     } finally {
       gate.release();
     }
-    victim.join(5_000);
-    assertFalse(victim.isAlive());
+    assertTrue(victim.join(), "the frozen remove still succeeded");
     assertTrue(set.contains(2), "the victim's late unlink must not remove the re-added 2");
     assertEquals(List.of(1, 2, 3, 4), set.toList());
   }
@@ -253,7 +253,7 @@ class LockFreeListSetTest {
     var gate = new StallTest.Gate("remove.afterMark", 1);
     var set = new LockFreeListSet<Integer>(gate);
     set.add(1);
-    Thread victim = daemon(() -> set.remove(1));
+    var victim = daemon(() -> set.remove(1));
     try {
       assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
       assertFalse(
@@ -262,7 +262,7 @@ class LockFreeListSetTest {
     } finally {
       gate.release();
     }
-    victim.join(5_000);
+    assertTrue(victim.join(), "the first remover marked the key, so it reports true");
     assertFalse(set.contains(1));
   }
 
@@ -321,7 +321,7 @@ class LockFreeListSetTest {
     for (int k = 0; k < 6; k++) {
       set.add(k);
     }
-    List<Thread> victims = new ArrayList<>();
+    List<Task<Boolean>> victims = new ArrayList<>();
     for (int k = 1; k <= 3; k++) {
       int key = k;
       victims.add(daemon(() -> set.remove(key)));
@@ -340,9 +340,8 @@ class LockFreeListSetTest {
     } finally {
       gate.release();
     }
-    for (Thread t : victims) {
-      t.join(5_000);
-      assertFalse(t.isAlive());
+    for (var t : victims) {
+      assertTrue(t.join(), "each frozen remove still succeeded");
     }
   }
 
@@ -361,7 +360,7 @@ class LockFreeListSetTest {
     var set = new LockFreeListSet<Integer>(counting);
     set.add(10);
     armed.set(true);
-    Thread victim = daemon(() -> set.add(20));
+    var victim = daemon(() -> set.add(20));
     try {
       assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
       // Linking 15 after 10 changes 10.next, so the frozen CAS (which expects null) must fail.
@@ -369,11 +368,53 @@ class LockFreeListSetTest {
     } finally {
       gate.release();
     }
-    victim.join(5_000);
-    assertFalse(victim.isAlive());
+    assertTrue(victim.join(), "the retried add must succeed");
     assertEquals(List.of(10, 15, 20), set.toList());
     // victim: frozen attempt + retry; the 15 insert: one attempt.
     assertEquals(3, arrivals.get(), "the stale CAS must fail and the add must retry");
+  }
+
+  @Test
+  void removeRetriesWhenItsMarkCasFails() throws Exception {
+    var armed = new AtomicBoolean();
+    var gate = new StallTest.Gate("remove.beforeMark", 1);
+    var set = new LockFreeListSet<Integer>(armedHook(armed, gate));
+    set.add(5);
+    armed.set(true);
+    var remover = daemon(() -> set.remove(5));
+    try {
+      assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
+      armed.set(false);
+      // Linking 6 after 5 changes 5.next, so the frozen mark CAS (expecting null) must fail.
+      assertTrue(set.add(6));
+    } finally {
+      gate.release();
+    }
+    assertTrue(remover.join(), "the failed mark CAS must be retried, not reported as false");
+    assertFalse(set.contains(5));
+    assertEquals(List.of(6), set.toList());
+  }
+
+  @Test
+  void containsFalseWhenNodeWasReplacedByAnEqualOneBeforeTheMarkRead() throws Exception {
+    // contains holds the old node 5, then 5 is removed and added again (a new node). The call
+    // returns false: it linearizes when the old node was marked, not at the later mark read.
+    var armed = new AtomicBoolean();
+    var gate = new StallTest.Gate("contains.beforeMarkRead", 1);
+    var set = new LockFreeListSet<Integer>(armedHook(armed, gate));
+    set.add(5);
+    armed.set(true);
+    var reader = daemon(() -> set.contains(5));
+    try {
+      assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
+      armed.set(false);
+      assertTrue(set.remove(5));
+      assertTrue(set.add(5));
+      assertTrue(set.contains(5), "5 is present again while the reader is still frozen");
+    } finally {
+      gate.release();
+    }
+    assertFalse(reader.join(), "the reader saw the old, marked node");
   }
 
   @Test
@@ -390,8 +431,12 @@ class LockFreeListSetTest {
     real.add(5);
     armed.set(true);
 
-    freezeAddRemoveFive(brokenGate, () -> broken.add(7), () -> broken.remove(5));
-    freezeAddRemoveFive(realGate, () -> real.add(7), () -> real.remove(5));
+    assertTrue(
+        freezeAddRemoveFive(brokenGate, () -> broken.add(7), () -> broken.remove(5)),
+        "the broken set's add(7) reports success even though the insert is lost");
+    assertTrue(
+        freezeAddRemoveFive(realGate, () -> real.add(7), () -> real.remove(5)),
+        "the real set's add(7) succeeds");
 
     assertFalse(broken.contains(7), "the separate flag lost the insert (add returned true)");
     assertTrue(real.contains(7), "the mark inside the pointer makes the stale CAS fail");
@@ -412,15 +457,21 @@ class LockFreeListSetTest {
   }
 
   /** Runs {@code add} until it freezes before its CAS, runs {@code remove}, then lets it go. */
-  private static void freezeAddRemoveFive(StallTest.Gate gate, Runnable add, BooleanSupplier remove)
+  private static boolean freezeAddRemoveFive(
+      StallTest.Gate gate, BooleanSupplier add, BooleanSupplier remove)
       throws InterruptedException {
-    Thread adder = daemon(add);
-    boolean frozen = gate.awaitFrozen(Duration.ofSeconds(5));
-    boolean removed = assertTimeoutPreemptively(Duration.ofSeconds(5), remove::getAsBoolean);
-    gate.release();
-    adder.join(5_000);
-    assertTrue(frozen && removed);
-    assertFalse(adder.isAlive());
+    var adder = daemon(add);
+    boolean added;
+    try {
+      assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)), "the adder should freeze");
+      assertTrue(
+          assertTimeoutPreemptively(Duration.ofSeconds(5), remove::getAsBoolean),
+          "remove(5) should succeed");
+    } finally {
+      gate.release();
+    }
+    added = adder.join();
+    return added;
   }
 
   private static Hook armedHook(AtomicBoolean armed, StallTest.Gate gate) {
@@ -431,10 +482,40 @@ class LockFreeListSetTest {
     };
   }
 
-  private static Thread daemon(Runnable body) {
-    Thread t = new Thread(body);
-    t.setDaemon(true);
-    t.start();
-    return t;
+  /** A helper thread that keeps its result or failure so the test can assert on it. */
+  private static final class Task<T> {
+    private final AtomicReference<Object> outcome = new AtomicReference<>();
+    private final Thread thread;
+
+    Task(Supplier<T> body) {
+      thread =
+          new Thread(() -> {
+            try {
+              outcome.set(new Result(body.get()));
+            } catch (Throwable t) {
+              outcome.set(t);
+            }
+          });
+      thread.setDaemon(true);
+      thread.start();
+    }
+
+    /** Waits for the thread, rethrows its failure, and returns its result. */
+    @SuppressWarnings("unchecked")
+    T join() throws InterruptedException {
+      thread.join(5_000);
+      assertFalse(thread.isAlive(), "helper thread did not finish");
+      Object o = outcome.get();
+      if (o instanceof Throwable t) {
+        throw new AssertionError("helper thread failed", t);
+      }
+      return (T) ((Result) o).value();
+    }
+
+    private record Result(Object value) {}
+  }
+
+  private static Task<Boolean> daemon(BooleanSupplier body) {
+    return new Task<>(body::getAsBoolean);
   }
 }

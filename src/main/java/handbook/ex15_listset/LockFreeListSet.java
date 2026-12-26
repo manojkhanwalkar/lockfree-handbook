@@ -76,7 +76,8 @@ public final class LockFreeListSet<T extends Comparable<? super T>> {
    * Creates an empty set.
    *
    * @param hook called at {@code add.beforeCas} (just before the link CAS) and {@code
-   *     remove.afterMark} (just after the marking CAS); use {@link Hook#NONE} in production
+   *     remove.beforeMark}, {@code remove.afterMark} (just after the marking CAS) and {@code
+   *     contains.beforeMarkRead}; use {@link Hook#NONE} in production
    */
   public LockFreeListSet(Hook hook) {
     this.hook = hook;
@@ -184,6 +185,8 @@ public final class LockFreeListSet<T extends Comparable<? super T>> {
       }
       Node<T> victim = w.curr();
       Node<T> succ = victim.next.getReference();
+      // A stall test freezes the thread here: victim found, mark not yet attempted.
+      hook.at("remove.beforeMark");
       // Step 2: mark the victim, only if its next is still (succ, unmarked). This is logical
       // deletion. If a concurrent add changed victim.next, or another remover marked it, this
       // fails and we retry; the retry's find then reports the element gone if it was removed.
@@ -209,8 +212,12 @@ public final class LockFreeListSet<T extends Comparable<? super T>> {
    * retries and never waits, so it makes at most one step per node that stays on its path, and the
    * list holds at most one node per possible element. With unlimited elements, other threads could
    * keep linking new nodes ahead of it, so it is then only guaranteed to finish if they stop.
-   * Linearization point: the read of the first node whose key is not smaller than {@code item}; the
-   * answer is true only if that node's mark was clear when read.
+   * Linearization point: for true, the read of the mark of the first node not smaller than {@code
+   * item}, which found it clear. For false, a point inside the call at which no equal live element
+   * existed: the moment the matching node was marked (or the start of the call, if that was
+   * earlier), which is before the mark read; or, with no matching node, the read that showed the
+   * next larger node or the end. The mark read itself is not the point for false: a remover and an
+   * adder may replace the node with an equal new one before that read.
    *
    * @param item the element, not null
    * @return true if present and not marked deleted
@@ -224,8 +231,11 @@ public final class LockFreeListSet<T extends Comparable<? super T>> {
     while (curr != null && curr.key.compareTo(item) < 0) {
       curr = curr.next.getReference();
     }
-    // LINEARIZATION POINT: the mark read below. A marked node means a remover's CAS already
-    // happened, so the element is gone even though the node is still linked.
+    // A stall test freezes the thread here: node found, mark not yet read.
+    hook.at("contains.beforeMarkRead");
+    // LINEARIZATION POINT (true): the mark read below found the mark clear. For false it is not
+    // the point: a marked node means a remover's CAS already happened, and the element was absent
+    // from that CAS until a new equal node was linked, which may be before this read.
     return curr != null && curr.key.compareTo(item) == 0 && !curr.next.isMarked();
   }
 

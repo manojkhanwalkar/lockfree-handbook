@@ -114,7 +114,7 @@ resumes: CAS 5.next expects (null,false)
 
 ## 7. Why it is correct
 
-*Linearization points:* a successful `add` at its link CAS; a successful `remove` at its marking CAS; an unsuccessful call at the read during `find` that showed an equal live element (for `add`) or none (for `remove`); `contains` at its read of the first node not smaller than the key, with the mark read after it. Unlinking changes nothing a caller can see, because a marked node already counts as absent.
+*Linearization points:* a successful `add` at its link CAS; a successful `remove` at its marking CAS; an unsuccessful call at the read during `find` that showed an equal live element (for `add`) or none (for `remove`); `contains` returning true at its read of the mark of the first node not smaller than the key (the mark was clear). A `contains` returning false does not linearize at that mark read: it linearizes at the moment the matching node was marked (or at the call's start, if later), which is before the read, or at the read that showed no equal key. Reason: a remover and an adder can replace the node with an equal new one after the traversal reached the old one, so the element can be present at the mark read although the call correctly returns false. Unlinking changes nothing a caller can see, because a marked node already counts as absent.
 
 *Progress:* `add`, `remove` and `find` retry only when a CAS fails, and a failed CAS means another thread's CAS succeeded, so some call always finishes (lock-free). A thread frozen after marking blocks nobody: the next `find` that passes the node unlinks it. `contains` makes at most one step per node on its path and never waits, so it is wait-free if only finitely many elements are possible (a bounded list). With unlimited elements, other threads can keep linking new nodes ahead of it, so it is then guaranteed to finish only if they stop.
 
@@ -146,7 +146,7 @@ Notice in scenario 1 that `contains(2)` is already `false` while three nodes are
 ## 9. Common mistakes
 
 - **A separate deleted flag.** Checking a flag, then CASing the pointer, is two steps. A remover that slips in between makes the insert land behind an unlinked node and vanish (`BrokenFlagListSet`).
-- **`attemptMark` for the remove.** It succeeds on an already marked node, so two removers of one element both report success.
+- **`attemptMark` for the remove.** It succeeds on an already marked node, so two removers of one element both report success. Only the randomized balance and linearizability tests can catch it: the double success needs both removers past `find` before either marks, which no hook can force.
 - **Unlinking in `contains`.** `contains` never writes; it passes marked nodes and reads their mark. Adding writes would make it restart on failure and lose the wait-free claim.
 - **Comparing hash codes.** Two elements with equal hashes would collapse into one. Always use `compareTo`; elements that compare equal are the same element.
 - **Forgetting the restart in `find`.** If the unlink CAS fails and `find` just goes on, it may return a window whose `pred` is itself marked.

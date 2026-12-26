@@ -32,37 +32,40 @@ Uses `handbook.common.structures.OneShotCas` (the per-node successor consensus, 
 `apply` makes a candidate node, finds the end of the log from where this thread stopped last time, proposes the node, and replays nodes on the private copy until its own node comes up.
 
 ```java
-    // Step 1: look for the successor of the last node we replayed. Other threads may have
-    // appended any number of nodes since our previous call.
-    Node<S> next = last.next.get();
-    if (next == null) {
-      // Step 2: we are at the end of the log. Propose our node. LINEARIZATION POINT when the
-      // returned node is ours. If another thread proposed first, we get its node back instead
-      // and simply replay it; our node is still unplaced.
-      next = last.next.decide(mine);
-      // A stall test freezes a thread here: its node may already be in the log, unreplayed.
-      hook.at("universal.afterDecide");
+    while (true) {
+      // Step 1: look for the successor of the last node we replayed. Other threads may have
+      // appended any number of nodes since our previous call.
+      Node<S> next = last.next.get();
+      if (next == null) {
+        // Step 2: we are at the end of the log. Propose our node. LINEARIZATION POINT when the
+        // returned node is ours. If another thread proposed first, we get its node back instead
+        // and simply replay it; our node is still unplaced.
+        hook.at("universal.beforeDecide");
+        next = last.next.decide(mine);
+        // A stall test freezes a thread here: its node may already be in the log, unreplayed.
+        hook.at("universal.afterDecide");
+      }
+      // Step 3: number the node, after its predecessor's next was decided (that is, after it is
+      // linked). Every thread computes the same number, so racing writes agree. HELPING: a
+      // thread that finds a node whose owner is frozen numbers it, so the log stays consistent.
+      next.seq = last.seq + 1;
+      // Step 4: replay on our private copy. Advance the position first so an exception from our
+      // own operation cannot make us replay the node twice.
+      replica.position = next;
+      last = next;
+      if (next == mine) {
+        // Our node: its result is what the caller gets. A RuntimeException propagates.
+        return op.apply(replica.state);
+      }
+      try {
+        var unused = next.op.apply(replica.state); // result belongs to the owner
+      } catch (Throwable e) {
+        // The same throwable happened on the owner's replica and went to the owner (also an
+        // Error or a sneaky checked exception). It must not escape into this unrelated call.
+        // Replicas stay identical because the operation is deterministic: nothing to do.
+      }
+      // Step 5: our node is not placed yet; look for the next successor.
     }
-    // Step 3: number the node, after its predecessor's next was decided (that is, after it is
-    // linked). Every thread computes the same number, so racing writes agree. HELPING: a
-    // thread that finds a node whose owner is frozen numbers it, so the log stays consistent.
-    next.seq = last.seq + 1;
-    // Step 4: replay on our private copy. Advance the position first so an exception from our
-    // own operation cannot make us replay the node twice.
-    replica.position = next;
-    last = next;
-    if (next == mine) {
-      // Our node: its result is what the caller gets. A RuntimeException propagates.
-      return op.apply(replica.state);
-    }
-    try {
-      var unused = next.op.apply(replica.state); // result belongs to the owner
-    } catch (RuntimeException e) {
-      // The same exception happened on the owner's replica and went to the owner. Replicas
-      // stay identical because the operation is deterministic, so there is nothing to do.
-    }
-    // Step 5: our node is not placed yet; look for the next successor.
-  }
 ```
 
 Each thread keeps its copy and position in a `ThreadLocal`, so a call replays only the nodes added since that thread's previous call (a test counts operation runs to prove it). A thread's first call replays the whole log. `next.seq` is written after the predecessor's `next` is decided, so a node is never numbered before it is linked; all writers write the same number.
@@ -121,7 +124,7 @@ Notice that scenario 3's other thread dequeues "frozen" while the victim is stil
 
 - **Replaying from the root on every call.** Cost grows with the whole history; keep the position between calls.
 - **Operations that are not deterministic or touch outside state** (clocks, random numbers, a shared list). Replicas then diverge. Operations run once per thread that replays them.
-- **Numbering a node before it is linked.** A thread that sees a number but cannot find the node breaks; set `next` first, `seq` after.
+- **Numbering a node before it is linked.** Here `seq` is diagnostic only (no decision reads it), so the order is a tidiness rule and a test pins it. It matters in designs that find the end of the log by sequence number, such as example 7's head array: a thread that sees a number but cannot find the node breaks, so set `next` first, `seq` after.
 - **Letting an idle thread hold its position.** Its old position keeps the log behind it reachable. Here the instance also keeps `root`, so the log is never collected at all: memory grows with every operation ever applied (a snapshot-based variant could trim it; this example does not).
 
 ## 10. When to use it

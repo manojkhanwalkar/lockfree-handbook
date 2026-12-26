@@ -93,8 +93,9 @@ public final class LockFreeUniversal<S> {
   }
 
   /**
-   * Creates a concurrent object that calls {@code hook} at {@code universal.afterDecide}: right
-   * after a thread proposed its node at the end of the log, before it replays anything.
+   * Creates a concurrent object that calls {@code hook} at {@code universal.beforeDecide} (about to
+   * propose) and {@code universal.afterDecide}: right after a thread proposed its node at the end
+   * of the log, before it replays anything.
    *
    * @param factory creates a fresh sequential object, once per thread that uses this object
    * @param hook the pause points, normally {@link Hook#NONE}
@@ -124,9 +125,10 @@ public final class LockFreeUniversal<S> {
    * same history gives the same result everywhere. A round's decide is wait-free (one CAS, no
    * loop), and a thread only loops again after the log grew by one decided node.
    *
-   * <p>If {@code op} throws a {@link RuntimeException}, it throws on every replica in the same way
-   * (it is deterministic), so the exception reaches the caller and other threads ignore it while
-   * replaying. An {@link Error} leaves this thread's private copy unusable.
+   * <p>If {@code op} throws, it throws on every replica in the same way (it is deterministic), so
+   * the throwable reaches the caller and other threads swallow it while replaying that node,
+   * whatever its type (an {@link Error} or a sneaky checked exception included): it belongs to the
+   * owner, not to the thread that replays. The caller's own throwable propagates unchanged.
    *
    * @param op the operation on the sequential object, deterministic, not {@code null}
    * @param <R> the result type
@@ -148,6 +150,7 @@ public final class LockFreeUniversal<S> {
         // Step 2: we are at the end of the log. Propose our node. LINEARIZATION POINT when the
         // returned node is ours. If another thread proposed first, we get its node back instead
         // and simply replay it; our node is still unplaced.
+        hook.at("universal.beforeDecide");
         next = last.next.decide(mine);
         // A stall test freezes a thread here: its node may already be in the log, unreplayed.
         hook.at("universal.afterDecide");
@@ -166,9 +169,10 @@ public final class LockFreeUniversal<S> {
       }
       try {
         var unused = next.op.apply(replica.state); // result belongs to the owner
-      } catch (RuntimeException e) {
-        // The same exception happened on the owner's replica and went to the owner. Replicas
-        // stay identical because the operation is deterministic, so there is nothing to do.
+      } catch (Throwable e) {
+        // The same throwable happened on the owner's replica and went to the owner (also an
+        // Error or a sneaky checked exception). It must not escape into this unrelated call.
+        // Replicas stay identical because the operation is deterministic: nothing to do.
       }
       // Step 5: our node is not placed yet; look for the next successor.
     }

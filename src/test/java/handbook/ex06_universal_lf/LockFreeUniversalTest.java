@@ -290,6 +290,78 @@ class LockFreeUniversalTest {
   }
 
   @Test
+  void foreignErrorDoesNotEscapeIntoUnrelatedCall() throws Exception {
+    var q = new LockFreeUniversal<ArrayDeque<Integer>>(ArrayDeque::new);
+    var owner = new AtomicReference<Throwable>();
+    Thread t =
+        new Thread(() -> {
+          try {
+            q.<Object>apply(d -> {
+              throw new AssertionError("owner error");
+            });
+          } catch (Throwable e) {
+            owner.set(e);
+          }
+        });
+    t.setDaemon(true);
+    t.start();
+    t.join(5_000);
+    assertTrue(owner.get() instanceof AssertionError);
+    // This thread replays the other thread's failed node; its Error belongs to the owner.
+    q.apply(d -> {
+      d.addLast(5);
+      return null;
+    });
+    assertEquals(Integer.valueOf(5), q.apply(ArrayDeque::removeFirst));
+  }
+
+  @Test
+  void ownMutateThenThrowIsAppliedOnce() {
+    var q = new LockFreeUniversal<ArrayDeque<Integer>>(ArrayDeque::new);
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            q.<Object>apply(d -> {
+              d.addLast(1);
+              throw new IllegalStateException();
+            }));
+    // The position advanced before the operation ran, so the failed node is not replayed again.
+    assertEquals(Integer.valueOf(1), q.apply(ArrayDeque::size));
+  }
+
+  @Test
+  void hookFiresOnLostDecideToo() throws Exception {
+    var gate = new StallTest.Gate("universal.beforeDecide", 2);
+    var afterDecides = new AtomicInteger();
+    Hook hook =
+        point -> {
+          if (point.equals("universal.afterDecide")) {
+            afterDecides.incrementAndGet();
+          }
+          gate.at(point);
+        };
+    var u = new LockFreeUniversal<AtomicLong>(AtomicLong::new, hook);
+    Thread a = new Thread(() -> u.apply(AtomicLong::incrementAndGet));
+    Thread b = new Thread(() -> u.apply(AtomicLong::incrementAndGet));
+    a.setDaemon(true);
+    b.setDaemon(true);
+    a.start();
+    b.start();
+    try {
+      // Both found the end of the log empty and are about to propose to the same cell.
+      assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
+    } finally {
+      gate.release();
+    }
+    a.join(5_000);
+    b.join(5_000);
+    assertFalse(a.isAlive() || b.isAlive());
+    assertEquals(2, u.logLength());
+    // Winner: one decide. Loser: a lost decide, then a won one on the next node.
+    assertEquals(3, afterDecides.get());
+  }
+
+  @Test
   void hookNoneIsAccepted() {
     assertEquals(
         1,

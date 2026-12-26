@@ -19,6 +19,8 @@ public final class UniversalMap<K extends Comparable<K>, V> {
   /**
    * Associates {@code value} with {@code key}.
    *
+   * <p>Progress and linearization point: those of {@link LockFreeUniversal#apply}.
+   *
    * @param key the key, not {@code null}
    * @param value the value
    * @return the previous value, or {@code null}
@@ -31,6 +33,8 @@ public final class UniversalMap<K extends Comparable<K>, V> {
   /**
    * Looks up a key.
    *
+   * <p>Progress and linearization point: those of {@link LockFreeUniversal#apply}.
+   *
    * @param key the key, not {@code null}
    * @return its value, or {@code null}
    */
@@ -41,6 +45,8 @@ public final class UniversalMap<K extends Comparable<K>, V> {
 
   /**
    * Removes a key.
+   *
+   * <p>Progress and linearization point: those of {@link LockFreeUniversal#apply}.
    *
    * @param key the key, not {@code null}
    * @return the removed value, or {@code null}
@@ -53,6 +59,8 @@ public final class UniversalMap<K extends Comparable<K>, V> {
   /**
    * Copies the keys in order. The copy is made on the caller's replica at the operation's log
    * position, so it is a consistent snapshot.
+   *
+   * <p>Progress and linearization point: those of {@link LockFreeUniversal#apply}.
    *
    * @return the keys, ascending
    */

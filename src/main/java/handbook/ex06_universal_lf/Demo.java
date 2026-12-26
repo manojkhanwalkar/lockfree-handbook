@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
 
 /**
@@ -147,7 +148,13 @@ public final class Demo {
       check(awaitFrozen(gate), "victim did not reach the hook");
       System.out.println("victim frozen after decide, before replaying its own operation");
       // The victim's node is already in the log, so this thread replays it and sees it.
-      String first = queue.dequeue();
+      // Run on a helper with a bounded wait: a blocking regression fails the check, not hangs.
+      var result = new AtomicReference<String>();
+      Thread taker = new Thread(() -> result.set(queue.dequeue()), "taker");
+      taker.setDaemon(true);
+      taker.start();
+      check(finished(taker), "dequeue blocked while the victim is frozen");
+      String first = result.get();
       System.out.println("another thread dequeued: " + first);
       check("frozen".equals(first), "frozen operation should already be in the log");
     } finally {

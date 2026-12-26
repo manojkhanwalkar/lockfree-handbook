@@ -32,7 +32,7 @@ The strength of each event is its **consensus number**: the largest number of th
 | `Protocols` | The protocols as explicit steps: two read/write protocols (fail), the CAS, swap and queue protocols (pass), and a CAS protocol that publishes too late (fails). |
 | `Demo` | Races each object, runs the explorer, freezes a thread. |
 
-It uses `handbook.common.Hook`, `Workers`, `StallTest` and `Config` (demo and tests), and `LinChecker` and `History` (tests). The three consensus classes use only the JDK. All three expose the pause points `consensus.afterPublish` and `consensus.afterDecide` through a `Hook`.
+It uses `handbook.common.Hook`, `Workers`, `StallTest` and `Config` (demo and tests), and `LinChecker` and `History` (tests). The three consensus classes use only the JDK and `handbook.common.Hook`. All three expose the pause points `consensus.afterPublish` and `consensus.afterDecide` through a `Hook`.
 
 Examples 6 and 7 do not import this package (examples may only import `handbook.common` and their own package). Their log nodes embed a one-shot CAS cell of their own, which is the same idea as `CasConsensus` with the proposal being the node itself, so nothing here moves to `common.structures`.
 
@@ -143,10 +143,10 @@ The same shape explains why publishing *after* the CAS fails: the loser can read
 - **Agreement.** The decisive step picks exactly one winner (one token 0, one first swapper, one successful CAS from `OPEN`). The winner returns its own proposal, and every loser returns the winner's proposal.
 - **Validity.** The decision is always some thread's published proposal.
 - **Linearization points.** `QueueConsensus`: the `getAndIncrement`. `SwapConsensus`: the `getAndSet`. `CasConsensus`: the successful CAS for the winner; a loser linearizes at its own (failed) CAS, which is after the winner's, so the order "winner, then losers" is a legal one-shot history. The tests check this with the linearizability checker against a model in which the first decide wins (2,000 histories per class).
-- **Wait-free.** Each `decide` is a fixed sequence of at most a compare-and-set, a fetch-and-add / swap / CAS and a read. There is no loop and no step waits for another thread, so a frozen thread cannot delay the others. The tests freeze a thread before and after the decisive step. A stall test can only refute a claim, and it cannot see a loop between two hook points; that `decide` has no loop is read from the source. For an honest bound: the count is a constant that does not depend on the number of threads or on scheduling.
-- **Why publish first.** If the winner published after its decisive step, a loser could read the empty slot. The test `loneThreadDecidesWhileAllOthersAreFrozen` and the explorer's `casPublishTooLate` both catch that ordering.
-- **What the demo does not prove.** The explorer shows that *these* read/write protocols have a disagreeing schedule, and that the CAS, swap and queue *models* have none for the inputs tried. "No read/write protocol can solve two-thread consensus" is a theorem (Fischer, Lynch and Paterson 1985; Herlihy 1991). Likewise "a queue cannot solve three-thread consensus" is Herlihy's theorem; no code here proves it.
-- **x86 note.** The concurrent agreement test cannot detect a missing publish-before-decide ordering by itself on x86, which does not reorder these stores; the stall tests catch the ordering deterministically instead.
+- **Wait-free.** Each `decide` is a fixed sequence of at most a compare-and-set, a fetch-and-add / swap / CAS and two reads (a `CasConsensus` loser reads `winner` and then the winner's slot). There is no loop and no step waits for another thread, so a frozen thread cannot delay the others. The tests freeze a thread before and after the decisive step. A stall test can only refute a claim, and it cannot see a loop between two hook points; that `decide` has no loop is read from the source. For an honest bound: the count is a constant that does not depend on the number of threads or on scheduling.
+- **Why publish first.** If the winner published after its decisive step, a loser could read the empty slot. The explorer's `casPublishTooLate` finds it in the model. In the real class the test `winnerHasPublishedWhenItReachesEachHookPoint` catches it deterministically (at both hook points the caller's own slot must already be filled), and `allThreadsAgreeOnSomeProposal` catches it by chance on any hardware (a loser reads a null slot), because late publishing is a source-level interleaving bug, not a memory-ordering one. The stall tests catch it only if a hook happens to fall inside the window between the CAS and the late publish.
+- **What the demo does not prove.** The explorer shows that *these* read/write protocols have a disagreeing schedule, and that the CAS, swap and queue *models* have none for the inputs tried. "No read/write protocol can solve two-thread consensus" is a theorem (Loui and Abu-Amara 1987; Herlihy 1991; Fischer, Lynch and Paterson 1985 is the message-passing analogue). Likewise "a queue cannot solve three-thread consensus" is Herlihy's theorem; no code here proves it.
+- **What catches a late publish.** Publishing after the decisive step is an interleaving bug visible in the source (the slots are atomic, so no hardware reordering is involved). The concurrent agreement test can catch it on any hardware when a loser reads the winner's slot inside the window, but only probabilistically; the deterministic catch is the hook-point test above. The stall tests catch it only when a hook falls inside the window.
 
 ## 8. Run it
 
@@ -187,7 +187,7 @@ Notice: every round agreed, and wins are spread over the threads, so the race is
 
 ## 9. Common mistakes
 
-- **Taking the decisive step before publishing.** A loser can read an empty slot and decide nothing. The explorer's `casPublishTooLate` shows it; `loneThreadDecidesWhileAllOthersAreFrozen` catches it in the real class.
+- **Taking the decisive step before publishing.** A loser can read an empty slot and decide nothing. The explorer's `casPublishTooLate` shows it; `winnerHasPublishedWhenItReachesEachHookPoint` catches it in the real class.
 - **Retrying a failed CAS.** A failed CAS here is the answer ("someone else won"), not an error. Looping would add a loop and gain nothing.
 - **Using the two-thread classes with three threads.** They reject ids other than 0 and 1; a third thread cannot tell who won.
 - **Calling `decide` twice with the same id.** The object is one-shot; the second call throws `IllegalStateException`.

@@ -112,9 +112,10 @@ class ConsensusTest {
    * Many fresh objects raced by all threads together. The proposals are random (seeded), every
    * thread waits a random short time before it decides so that the schedules differ between seeds,
    * and each round must show agreement and validity. A spin barrier per round makes the decisive
-   * steps overlap. On x86 this cannot detect a missing publish-before-decide ordering by itself
-   * (x86 does not reorder the stores involved); the stall tests below detect that
-   * deterministically.
+   * steps overlap. A late publish is a source-level interleaving bug (the slots are atomic), so
+   * this test can catch it on any hardware, but only by chance; {@link
+   * #winnerHasPublishedWhenItReachesEachHookPoint} catches it deterministically, and the stall
+   * tests only when a hook falls inside the window.
    */
   @ParameterizedTest
   @MethodSource("impls")
@@ -240,6 +241,34 @@ class ConsensusTest {
   void othersDecideWhileTheWinnerIsFrozenAfterTheDecisiveStep(Impl impl) {
     assertOthersDecide(impl, "consensus.afterDecide", 1);
   }
+
+  /**
+   * Publish-before-decide, deterministically: at each hook point the caller's own slot must already
+   * hold its proposal. A version that publishes after the race (even before the second hook) fails
+   * here without any luck in the schedule.
+   */
+  @Test
+  void winnerHasPublishedWhenItReachesEachHookPoint() {
+    var holder = new java.util.concurrent.atomic.AtomicReference<CasConsensus<Integer>>();
+    var problems = new java.util.concurrent.CopyOnWriteArrayList<String>();
+    var c =
+        new CasConsensus<Integer>(
+            3,
+            point -> {
+              // Single-threaded here: the caller is the id being decided, tracked below.
+              if (holder.get().published(current.get()) == null) {
+                problems.add(point + " reached with thread " + current.get() + " unpublished");
+              }
+            });
+    holder.set(c);
+    for (int id = 0; id < 3; id++) {
+      current.set(id);
+      c.decide(id, 10 + id);
+    }
+    assertEquals(List.of(), problems);
+  }
+
+  private final AtomicInteger current = new AtomicInteger();
 
   /** All but one thread frozen before the decisive step: the one thread still finishes. */
   @Test

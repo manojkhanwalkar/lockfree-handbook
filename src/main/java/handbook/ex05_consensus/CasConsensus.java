@@ -120,6 +120,11 @@ public final class CasConsensus<T> implements Consensus<T> {
     return proposals.get(winner.get());
   }
 
+  /** Returns the proposal in slot {@code id}, or {@code null} if unpublished. Test hook. */
+  T published(int id) {
+    return proposals.get(id);
+  }
+
   @Override
   public int threads() {
     return proposals.length();

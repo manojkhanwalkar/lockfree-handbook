@@ -105,8 +105,9 @@ public final class Protocols {
   /**
    * A read/write protocol that decides the minimum: write my proposal, read the other's slot, and
    * decide the smaller of the two if the other is filled, otherwise my own. It looks safer than
-   * {@link #readWriteAdopt} (it agrees unless one thread runs completely before the other even
-   * starts), but that one schedule is enough to break it.
+   * {@link #readWriteAdopt} (it disagrees only when thread 1, the one with the larger proposal,
+   * runs completely before thread 0 starts: 1 of the 6 schedules), but that one schedule is enough
+   * to break it.
    *
    * @param p0 thread 0's proposal
    * @param p1 thread 1's proposal

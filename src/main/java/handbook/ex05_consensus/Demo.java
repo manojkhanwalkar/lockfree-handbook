@@ -6,6 +6,7 @@ import handbook.common.Workers;
 import handbook.ex05_consensus.InterleavingExplorer.Result;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.IntConsumer;
@@ -63,12 +64,19 @@ public final class Demo {
     }
   }
 
+  /**
+   * Threads for the CAS race: at least 2, or one thread would always win and the spread check fail.
+   */
+  static int raceThreads() {
+    return Math.max(2, Config.threads());
+  }
+
   private static void runScenarios() {
     System.out.println("handbook.threads=" + Config.threads() + ", seed " + Config.seed());
     System.out.println("== Scenario 1: race each consensus object, " + ROUNDS + " rounds ==");
     race("QueueConsensus", 2, id -> new QueueConsensus<>(), ROUNDS);
     race("SwapConsensus", 2, id -> new SwapConsensus<>(), ROUNDS);
-    race("CasConsensus", Config.threads(), CasConsensus::new, ROUNDS);
+    race("CasConsensus", raceThreads(), CasConsensus::new, ROUNDS);
     System.out.println("== Scenario 2: every interleaving of a two-thread protocol ==");
     explore();
     System.out.println("== Scenario 3: a thread frozen inside the object ==");
@@ -105,9 +113,11 @@ public final class Demo {
         });
     int[] wins = new int[n];
     for (int r = 0; r < rounds; r++) {
-      int first = decisions.get(r * n);
+      Integer first = decisions.get(r * n);
+      check(first != null, name + ": round " + r + " has no decision");
       for (int id = 0; id < n; id++) {
-        check(decisions.get(r * n + id) == first, name + ": round " + r + " disagreed");
+        check(
+            Objects.equals(decisions.get(r * n + id), first), name + ": round " + r + " disagreed");
       }
       // Validity: the decision is a proposal of this round, from one of the n threads.
       int proposer = first - r * STRIDE;

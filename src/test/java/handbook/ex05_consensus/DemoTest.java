@@ -18,6 +18,21 @@ class DemoTest {
   }
 
   @Test
+  void raceUsesAtLeastTwoThreadsEvenWhenOneIsConfigured() {
+    String old = System.getProperty("handbook.threads");
+    System.setProperty("handbook.threads", "1");
+    try {
+      assertEquals(2, Demo.raceThreads());
+    } finally {
+      if (old == null) {
+        System.clearProperty("handbook.threads");
+      } else {
+        System.setProperty("handbook.threads", old);
+      }
+    }
+  }
+
+  @Test
   void failedCheckIsReportedAsFalseNotAnExit() {
     assertFalse(Demo.guarded(() -> Demo.check(false, "boom")));
     assertTrue(Demo.guarded(() -> Demo.check(true, "fine")));

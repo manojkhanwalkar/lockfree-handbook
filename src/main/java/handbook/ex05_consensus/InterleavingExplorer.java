@@ -23,8 +23,9 @@ import java.util.function.Supplier;
  * <p><b>What a result means.</b> A violation is a real counterexample: this schedule, on this
  * protocol, with these inputs, breaks the property. "No violation" only means that this protocol
  * with these inputs has no bad schedule. It says nothing about other protocols; the general claim
- * that no read/write protocol can solve two-thread consensus is a theorem (Fischer, Lynch and
- * Paterson 1985; Herlihy 1991) which this code illustrates but does not prove.
+ * that no read/write protocol can solve two-thread consensus is a theorem (Loui and Abu-Amara 1987;
+ * Herlihy 1991; Fischer, Lynch and Paterson 1985 is the message-passing analogue) which this code
+ * illustrates but does not prove.
  *
  * <p>This is a single-threaded tool: no atomics, no locks, and no progress guarantee to state. The
  * guide is {@code docs/ex05_consensus.md}.

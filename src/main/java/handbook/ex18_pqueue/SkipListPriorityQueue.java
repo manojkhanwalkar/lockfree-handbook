@@ -97,9 +97,9 @@ public final class SkipListPriorityQueue<T> {
    * <p>Progress: lock-free. The arrival number comes from one {@code getAndIncrement} (wait-free
    * where the hardware provides fetch-and-add); the skip list's {@code add} is lock-free, and its
    * bottom-level CAS can only fail because another thread changed that link, which is progress for
-   * that thread. Linearization point: the successful bottom-level link CAS inside the skip list;
-   * from then on a walker that starts later sees the entry. Never fails: the arrival number makes
-   * the key unique.
+   * that thread. Effect point (not claimed as a linearization point of the queue, see the class
+   * comment): the successful bottom-level link CAS inside the skip list; from then on a walker that
+   * starts later sees the entry. Never fails: the arrival number makes the key unique.
    *
    * @param value the value, not null
    * @param priority the priority; any int, smaller first
@@ -111,7 +111,7 @@ public final class SkipListPriorityQueue<T> {
     // keys differ and the skip list stores both. A thread frozen after this line has taken a
     // number but published nothing, so the queue is unaffected.
     long sequence = nextSequence.getAndIncrement();
-    // Step 2: link the entry. LINEARIZATION POINT: the skip list's bottom-level CAS.
+    // Step 2: link the entry. EFFECT POINT: the skip list's bottom-level CAS.
     entries.add(new Entry<>(priority, sequence, value));
   }
 
@@ -125,11 +125,13 @@ public final class SkipListPriorityQueue<T> {
    * for it. The walk is bounded by the entries present, so under endless adds ahead of the walker
    * it can run on, but only because those adds finish.
    *
-   * <p>Linearization point for a returned value: the successful claim CAS (the entry stops being
-   * part of the queue there, even though it is unlinked a moment later). <b>For {@code null} there
-   * is no single point</b>: the walk reads one node after another, so entries can arrive behind it
-   * and others be claimed ahead of it while it runs, and the queue may never have been empty at any
-   * instant of the call. Quiescently consistent only; see the class comment.
+   * <p>A returned value takes effect at the successful claim CAS (the entry leaves the queue there,
+   * even though it is unlinked a moment later). This is <b>not</b> a linearization point: the
+   * claimed entry need not be the minimum at that instant, because a smaller entry may have been
+   * added behind the walk. <b>For {@code null} there is no single point either</b>: the walk reads
+   * one node after another, so entries can arrive behind it and others be claimed ahead of it while
+   * it runs, and the queue may never have been empty at any instant of the call. Quiescently
+   * consistent only; see the class comment.
    *
    * @return the value of the entry claimed, or {@code null} if the walk found none
    */
@@ -145,7 +147,7 @@ public final class SkipListPriorityQueue<T> {
       // Step 2: claim. Another remover may have claimed it since the walk read it; skip it then.
       // The cheap read first saves a CAS on an entry we already know is taken.
       if (!candidate.claimed.get()
-          // LINEARIZATION POINT (value returned): exactly one caller's CAS succeeds per entry.
+          // EFFECT POINT (not a linearization point): exactly one caller's CAS succeeds per entry.
           && candidate.claimed.compareAndSet(false, true)) {
         // A stall test freezes the thread here: claimed, still linked. Walkers skip it.
         hook.at("pq.afterClaim");
@@ -161,10 +163,10 @@ public final class SkipListPriorityQueue<T> {
   }
 
   /**
-   * Returns the values not yet claimed, in queue order. A diagnostic for tests and the demo: it
+   * Returns the live (unclaimed) values, in queue order. A diagnostic for tests and the demo: it
    * walks like {@code removeMin} and is weakly consistent.
    *
-   * <p>Progress: wait-free when the set of possible entries is finite (it only reads). No
+   * <p>Progress: wait-free if adds stop (bounded by the entries linked ahead; it only reads). No
    * linearization point.
    *
    * @return a new list, safe to keep
@@ -181,10 +183,11 @@ public final class SkipListPriorityQueue<T> {
   }
 
   /**
-   * Returns how many entries are linked at the bottom level, claimed or not. A diagnostic: after
-   * every remover has returned, it equals the number of values left in the queue.
+   * Returns how many live (unmarked) entries are linked at the bottom level, claimed or not. A
+   * diagnostic: after every remover has returned, it equals the number of values left in the queue.
    *
-   * <p>Progress: wait-free when the set of possible entries is finite. No linearization point.
+   * <p>Progress: wait-free if adds stop (bounded by the entries linked ahead). No linearization
+   * point.
    *
    * @return the count at the moment the walk ends
    */

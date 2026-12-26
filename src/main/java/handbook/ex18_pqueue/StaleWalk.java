@@ -76,7 +76,15 @@ final class StaleWalk {
     var gate = new StallTest.Gate("pq.duringWalk", 2);
     var queue = new SkipListPriorityQueue<Integer>(gate);
     var history = new History(3);
-    queue.add(3, 3);
+    // The setup add is recorded too: without it the model starts empty and rejects any removeMin
+    // that returns 3, so the history would be "not linearizable" whatever the walkers did.
+    history.record(
+        2,
+        new Add(3),
+        () -> {
+          queue.add(3, 3);
+          return null;
+        });
     AtomicReference<Throwable> failure = new AtomicReference<>();
     Integer[] results = new Integer[2];
     Thread[] removers = new Thread[2];

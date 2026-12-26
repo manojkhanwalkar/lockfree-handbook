@@ -51,6 +51,45 @@ class StaleWalkTest {
     assertTrue(LinChecker.isLinearizable(history.calls(), StaleWalk.MODEL));
   }
 
+  /**
+   * The legal sequential history of the stale-walk calls, built the same way (setup add recorded):
+   * the model accepts it, so the rejection of the stale walk is the history's fault, not the
+   * model's.
+   */
+  @Test
+  void modelAcceptsLegalOrderOfTheStaleWalkCalls() {
+    var queue = new SkipListPriorityQueue<Integer>();
+    var history = new History(1);
+    history.record(
+        0,
+        new StaleWalk.Add(3),
+        () -> {
+          queue.add(3, 3);
+          return null;
+        });
+    assertEquals(3, history.record(0, new StaleWalk.RemoveMin(), queue::removeMin));
+    history.record(
+        0,
+        new StaleWalk.Add(1),
+        () -> {
+          queue.add(1, 1);
+          return null;
+        });
+    assertEquals(1, history.record(0, new StaleWalk.RemoveMin(), queue::removeMin));
+    history.record(
+        0,
+        new StaleWalk.Add(9),
+        () -> {
+          queue.add(9, 9);
+          return null;
+        });
+    assertTrue(LinChecker.isLinearizable(history.calls(), StaleWalk.MODEL));
+    // Without the recorded setup add the same removeMin->3 is rejected: the trap the setup avoids.
+    var unrecorded = new History(1);
+    unrecorded.record(0, new StaleWalk.RemoveMin(), () -> 3);
+    assertFalse(LinChecker.isLinearizable(unrecorded.calls(), StaleWalk.MODEL));
+  }
+
   /** A wrong result is rejected by the model: removeMin returning 3 while 1 is queued. */
   @Test
   void modelRejectsWrongSequentialResult() {

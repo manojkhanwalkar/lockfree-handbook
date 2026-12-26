@@ -136,7 +136,8 @@ public final class Demo {
     System.out.println("== Scenario 3: a walker misses a smaller entry (not linearizable) ==");
     var outcome = StaleWalk.run();
     System.out.println(
-        "queue held 3; two removers froze holding it; add(1) finished, then add(9) finished");
+        "queue held 3 (its add is in the history); two removers froze holding it; add(1) finished,"
+            + " then add(9) finished");
     System.out.println(
         "the removers returned " + outcome.results() + "; the queue still holds " + outcome.left());
     System.out.println("a legal sequential order of these calls exists: " + outcome.linearizable());

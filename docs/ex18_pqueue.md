@@ -49,7 +49,7 @@ Uses `handbook.common.structures.LockFreeSkipList` (`add`, `remove`, `bottomLeve
     // keys differ and the skip list stores both. A thread frozen after this line has taken a
     // number but published nothing, so the queue is unaffected.
     long sequence = nextSequence.getAndIncrement();
-    // Step 2: link the entry. LINEARIZATION POINT: the skip list's bottom-level CAS.
+    // Step 2: link the entry. EFFECT POINT: the skip list's bottom-level CAS.
     entries.add(new Entry<>(priority, sequence, value));
   }
 ```
@@ -69,7 +69,7 @@ Uses `handbook.common.structures.LockFreeSkipList` (`add`, `remove`, `bottomLeve
       // Step 2: claim. Another remover may have claimed it since the walk read it; skip it then.
       // The cheap read first saves a CAS on an entry we already know is taken.
       if (!candidate.claimed.get()
-          // LINEARIZATION POINT (value returned): exactly one caller's CAS succeeds per entry.
+          // EFFECT POINT (not a linearization point): exactly one caller's CAS succeeds per entry.
           && candidate.claimed.compareAndSet(false, true)) {
         // A stall test freezes the thread here: claimed, still linked. Walkers skip it.
         hook.at("pq.afterClaim");
@@ -90,13 +90,12 @@ The walk is the skip list's `bottomLevel()` iterator: sorted, weakly consistent 
 ## 6. Picture it
 
 ```
- head -> [1,s4] -> [3,s2] -> [7,s5] -> [9,s7] -> null
-          free      free      free      free
- walker A holds [3,s2] (frozen at pq.duringWalk)
- add(1) links [1,s8] at the front: behind A
- add(9) links [9,s9] at the back: ahead of A
- head -> [1,s8] -> [3,s2] -> [9,s9] -> null
- A loses the claim on [3,s2], walks on, finds [9,s9], never looks back at [1,s8]
+ head -> [3,s0] -> null
+ walkers A and B both hold [3,s0] (frozen at pq.duringWalk)
+ add(1) links [1,s1] at the front: behind A and B
+ add(9) links [9,s2] at the back: ahead of A and B
+ head -> [1,s1] -> [3,s0] -> [9,s2] -> null
+ A loses the claim on [3,s0], walks on, finds [9,s2], never looks back at [1,s1]
 ```
 
 Timeline of the demo's stale walk (queue holds 3; `W` and `L` are two removers):
@@ -111,7 +110,7 @@ main:                       add(1) done, add(9) done ^ release
 
 **What holds.** A value is returned by exactly one `removeMin`, because the claim CAS has one winner per entry and only the winner unlinks it. A value is never lost: `add` links it with the skip list's bottom CAS, and an entry leaves only after being claimed. **Quiescent consistency:** whenever no call is running, the queue holds exactly the added values minus the removed ones, and removing from then on returns them in priority order, ties in arrival order. The tests check this at rest (a drain after parallel adds is sorted, parallel removal alone takes exactly the smallest `k`).
 
-**What does not hold: linearizability.** A walker reads forward only. An entry linked behind it is invisible to it, an entry linked ahead of it is visible. In the demo above, `add(1)` finishes before `add(9)` starts, yet `L` returns 9 and misses 1. A call that returns 9 must come before `add(1)` in any sequential order (1 was not there), and after `add(9)` (9 was there), and `add(1)` is before `add(9)`. No order fits, so the history is not linearizable; `LinChecker` confirms it on the recorded history. A `removeMin` that returns `null` linearizes at no single point either: entries can be queued at every instant of the call and it can still return `null`, as one test shows.
+**What does not hold: linearizability.** A walker reads forward only. An entry linked behind it is invisible to it, an entry linked ahead of it is visible. In the demo above, `add(1)` finishes before `add(9)` starts, yet `L` returns 9 and misses 1. A call that returns 9 must come before `add(1)` in any sequential order (1 was not there), and after `add(9)` (9 was there), and `add(1)` is before `add(9)`. No order fits, so the history is not linearizable; `LinChecker` confirms it on the recorded history, which includes the setup `add(3)` (without it the model would reject any `removeMin` returning 3 and prove nothing; a test checks the model accepts the legal sequential history built the same way). The claim CAS is where a returned value takes effect, but it is not a linearization point: the claimed entry need not be the minimum at that instant. A `removeMin` that returns `null` linearizes at no single point either: entries can be queued at every instant of the call and it can still return `null`, as one test shows.
 
 **When it matters.** If your program needs strict order across overlapping calls (an event simulation that must never process time 9 while time 1 is waiting), this queue is wrong. If it is a scheduler or a work queue, a misordered item is served next time and exact order is only needed at rest, so it is fine.
 
@@ -131,7 +130,7 @@ removed in order: [urgent-first, urgent-second, middle, low]
 == Scenario 2: a remover frozen after its claim ==
 victim claimed entry 0 and froze; the others removed 199 of the other 199 and finished: true
 == Scenario 3: a walker misses a smaller entry (not linearizable) ==
-queue held 3; two removers froze holding it; add(1) finished, then add(9) finished
+queue held 3 (its add is in the history); two removers froze holding it; add(1) finished, then add(9) finished
 the removers returned [3, 9]; the queue still holds [1]
 a legal sequential order of these calls exists: false
 Why: a removeMin that returns 9 says 1 was not there yet, but 9 only arrived after add(1) finished.
@@ -151,7 +150,7 @@ Scenario 1 shows order and arrival order for ties. Scenario 2 shows that a remov
 - **Treating `null` as "the queue was empty".** It means the walk found nothing to claim.
 - **Using `Integer` subtraction to compare priorities.** It overflows for extreme values, and the order breaks.
 - **No arrival number.** Equal priorities would be the same key; the skip list would reject the second.
-- **Skipping the claim CAS.** Two walkers holding the same entry would both return it; the demo's two frozen removers show it.
+- **Skipping the claim CAS.** Two walkers holding the same entry would both return it. The races in the parallel-removal and stall tests catch it; the stale walk catches it only sometimes (a get-then-set mutant survived that test in some runs).
 - **Waiting for a claimed entry to leave.** The claimer may be stalled; walkers must skip it.
 
 ## 10. When to use it

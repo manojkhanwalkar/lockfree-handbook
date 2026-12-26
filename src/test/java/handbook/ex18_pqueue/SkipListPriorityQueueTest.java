@@ -271,8 +271,8 @@ class SkipListPriorityQueueTest {
   }
 
   /**
-   * Two walkers frozen holding one entry, then one entry added behind and one ahead of them: the
-   * loser returns null (not 9) when nothing is ahead, although an entry is queued all the time.
+   * Two walkers frozen holding one entry, then one entry added behind them (nothing ahead): the
+   * loser returns null, although an entry is queued all the time.
    */
   @Test
   void removeMinReturnsNullWhileAnEntryIsQueued() throws InterruptedException {
@@ -310,5 +310,25 @@ class SkipListPriorityQueueTest {
     Collections.sort(got);
     assertEquals(List.of(-1, 5), got, "one wins 5, the other walks past it and sees nothing");
     assertEquals(List.of(1), queue.unclaimed());
+  }
+
+  /** The queue gives its hook to the skip list: a {@code skip.*} point reached by removeMin. */
+  @Test
+  void skipListPointsReachTheQueuesHook() throws InterruptedException {
+    var gate = new StallTest.Gate("skip.afterBottomMark", 1);
+    var queue = new SkipListPriorityQueue<Integer>(gate);
+    queue.add(4, 4);
+    var result = new AtomicReference<Integer>();
+    Thread remover = new Thread(() -> result.set(queue.removeMin()));
+    remover.setDaemon(true);
+    remover.start();
+    try {
+      assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)), "the unlink must reach the hook");
+    } finally {
+      gate.release();
+    }
+    remover.join(Duration.ofSeconds(5));
+    assertTrue(!remover.isAlive(), "the remover did not finish");
+    assertEquals(4, result.get());
   }
 }

@@ -21,8 +21,11 @@ public abstract class Task {
     /**
      * Schedules {@code child} as a child of the running task and returns without waiting for it.
      *
-     * <p>Progress: wait-free: two fetch-and-adds and one deque push, no loop (the push copies the
-     * live items when the worker's deque grows, at most its maximum size).
+     * <p>Progress: wait-free where the hardware provides fetch-and-add: two fetch-and-adds and one
+     * deque push, no loop (the push copies the live items when the worker's deque grows, at most
+     * its maximum size). Linearization point: the deque push, that is its volatile write of {@code
+     * bottom}; from then on a thief can take the child, and before it the child is already counted
+     * in the parent and in the run.
      *
      * @param child a task that was never forked or invoked before
      * @throws IllegalStateException if the child was used before, or the worker's deque is full

@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -146,9 +147,9 @@ public final class StealingPool implements AutoCloseable {
    * Runs {@code root} and every task it forks, and returns when all of them finished.
    *
    * <p>Progress: blocking for the caller by design (it polls the count, with backoff and then 1 ms
-   * sleeps). Submitting is wait-free: one fetch-and-add on the inbox size and one lock-free queue
-   * add. Linearization point of "the run is finished": the release that brings the run's count to
-   * zero.
+   * sleeps). Submitting is lock-free, not wait-free: one fetch-and-add on the inbox size, then the
+   * JDK's {@code ConcurrentLinkedQueue.add}, a CAS retry loop. Linearization point of "the run is
+   * finished": the release that brings the run's count to zero.
    *
    * @param root the first task; never forked or invoked before
    * @param timeout how long to wait; on expiry the run is cancelled (its remaining bodies are
@@ -220,24 +221,33 @@ public final class StealingPool implements AutoCloseable {
   /**
    * Returns each worker's counters: units (task bodies and continuations) run and units stolen. The
    * numbers are exact once {@link #invoke} has returned and nothing else runs; while work is
-   * running they are approximate (plain fields, each written by one worker).
+   * running they are approximate (plain fields, each written by one worker). The lost-steal count
+   * is atomic, because a thief that lost a race may count it after the run ended.
+   *
+   * <p>Progress: wait-free (plain reads, no loop over anything but the worker array). No
+   * linearization point: a diagnostic, not part of the pool's contract.
    *
    * @return one entry per worker, in worker order
    */
   public List<WorkerStats> stats() {
     List<WorkerStats> result = new ArrayList<>();
     for (Worker w : workers) {
-      result.add(new WorkerStats(w.id, w.unitsRun, w.unitsStolen, w.stealsAborted));
+      result.add(new WorkerStats(w.id, w.unitsRun, w.unitsStolen, w.stealsAborted.get()));
     }
     return result;
   }
 
-  /** Returns the number of workers. */
+  /** Returns the number of workers. Wait-free, a constant; it has no linearization point. */
   public int workerCount() {
     return workers.length;
   }
 
-  /** Stops the workers and waits briefly for them; a worker inside a long task body may linger. */
+  /**
+   * Stops the workers and waits briefly for them; a worker inside a long task body may linger.
+   * Blocking by design (it joins the worker threads, at most 5 s each). Linearization point: the
+   * volatile write of {@code closed}; from then on {@link #invoke} refuses new runs and waiting
+   * callers fail.
+   */
   @Override
   public void close() {
     closed = true;
@@ -262,7 +272,9 @@ public final class StealingPool implements AutoCloseable {
     // Plain fields with one writer (this worker); see stats().
     long unitsRun;
     long unitsStolen;
-    long stealsAborted;
+    // Atomic, unlike the two counters above: a lost steal can be counted after the run ended (a
+    // thief resumes late), so no ordering through the detector would make a plain read see it.
+    final AtomicLong stealsAborted = new AtomicLong();
     // The task whose body is running on this worker, or null. Only this worker touches it.
     private Task current;
     private boolean sawAbort;
@@ -315,7 +327,7 @@ public final class StealingPool implements AutoCloseable {
           }
           // Someone else took the item we aimed at: work exists, so do not back off afterwards.
           case Steal.Aborted<Task> aborted -> {
-            stealsAborted++;
+            stealsAborted.incrementAndGet();
             sawAbort = true;
           }
           case Steal.Empty<Task> empty -> {}

@@ -657,6 +657,10 @@ class StealingPoolTest {
     }
   }
 
+  private static long abortedSteals(StealingPool pool) {
+    return pool.stats().stream().mapToLong(StealingPool.WorkerStats::stealsAborted).sum();
+  }
+
   private static Thread daemonCaller(
       StealingPool pool, Task root, AtomicReference<Throwable> failure) {
     Thread caller =
@@ -727,7 +731,16 @@ class StealingPoolTest {
       caller.join(SHORT.toMillis());
       assertFalse(caller.isAlive());
       assertEquals(null, failure.get());
-      long aborted = pool.stats().stream().mapToLong(StealingPool.WorkerStats::stealsAborted).sum();
+      // The frozen thief counts its lost steal after it resumes, which can be after invoke
+      // returned (it takes no part in the run's count), so wait for it, with a timeout.
+      assertTimeoutPreemptively(
+          SHORT,
+          () -> {
+            while (abortedSteals(pool) < 1) {
+              Thread.onSpinWait();
+            }
+          });
+      long aborted = abortedSteals(pool);
       assertTrue(aborted >= 1, "the frozen thief must have lost its CAS, aborted = " + aborted);
     }
   }

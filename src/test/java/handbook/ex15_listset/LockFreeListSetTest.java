@@ -365,7 +365,7 @@ class LockFreeListSetTest {
     try {
       assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
       // Linking 15 after 10 changes 10.next, so the frozen CAS (which expects null) must fail.
-      assertTrue(set.add(15));
+      assertTrue(assertTimeoutPreemptively(Duration.ofSeconds(5), () -> set.add(15)));
     } finally {
       gate.release();
     }
@@ -416,7 +416,7 @@ class LockFreeListSetTest {
       throws InterruptedException {
     Thread adder = daemon(add);
     boolean frozen = gate.awaitFrozen(Duration.ofSeconds(5));
-    boolean removed = remove.getAsBoolean();
+    boolean removed = assertTimeoutPreemptively(Duration.ofSeconds(5), remove::getAsBoolean);
     gate.release();
     adder.join(5_000);
     assertTrue(frozen && removed);

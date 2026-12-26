@@ -133,10 +133,23 @@ public final class Demo {
     threadA.start();
     try {
       check(gate.awaitFrozen(LIMIT), "A never reached the output counter");
-      // Only one thread may freeze (maxFrozen 1), so B and C pass the hook.
-      long b = counter.next(1);
+      // Only one thread may freeze (maxFrozen 1), so B and C pass the hook. They run on a helper
+      // thread so that a regression that blocks them fails the check below instead of hanging.
+      long[] bc = {-1, -1};
+      Thread helper =
+          new Thread(
+              () -> {
+                bc[0] = counter.next(1);
+                bc[1] = counter.next(0);
+              },
+              "B-then-C");
+      helper.setDaemon(true);
+      helper.start();
+      helper.join(LIMIT.toMillis());
+      check(!helper.isAlive(), "B and C were blocked by the frozen A");
+      long b = bc[0];
+      long c = bc[1];
       System.out.println("A is frozen on wire 0; B finishes on wire 1 and returns " + b);
-      long c = counter.next(0);
       System.out.println("C starts after B returned, uses wire 0 and returns " + c);
       check(b == 1, "B should return 1, got " + b);
       check(c == 0, "C should return 0, got " + c);

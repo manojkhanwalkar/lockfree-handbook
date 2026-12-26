@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicLongArray;
  * instead of one cell.
  *
  * <pre>
- *   thread --&gt; input wire --&gt; [ bitonic network ] --&gt; wire i --&gt; counter i --&gt; i + w * k
+ *   thread --&gt; input --&gt; [ bitonic network ] --&gt; wire i --&gt; counter i --&gt; i + w*k
  * </pre>
  *
  * <p>It is <em>quiescently consistent</em>, not linearizable: once all threads are idle, the

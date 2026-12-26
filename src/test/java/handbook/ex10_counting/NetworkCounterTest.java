@@ -49,7 +49,7 @@ class NetworkCounterTest {
   }
 
   @Test
-  void aSingleThreadGetsZeroUpwardInOrderFromAnyInputWires() {
+  void singleThreadGetsZeroUpwardInOrderFromAnyInputWires() {
     // With one thread the network is always at rest between calls, so tickets are exactly 0,1,2...
     Random random = Config.random("ex10.sequential");
     for (int w : WIDTHS) {
@@ -119,7 +119,7 @@ class NetworkCounterTest {
   }
 
   @Test
-  void aFrozenThreadDoesNotStopOthersAndNoTicketIsLost() throws Exception {
+  void frozenThreadDoesNotStopOthersAndNoTicketIsLost() throws Exception {
     // Freeze one thread after it crossed the network. The others use every wire (including the
     // frozen thread's) and must finish: nobody waits for the frozen thread.
     int w = 4;
@@ -170,8 +170,25 @@ class NetworkCounterTest {
     ta.start();
     try {
       assertTrue(gate.awaitFrozen(Duration.ofSeconds(10)), "A never reached the hook");
-      long b = c.next(1);
-      long later = c.next(0);
+      // B then C on a helper thread: if the frozen A blocked them, the join times out and fails.
+      long[] bc = {-1, -1};
+      Throwable[] helperFailure = new Throwable[1];
+      Thread helper =
+          new Thread(() -> {
+            try {
+              bc[0] = c.next(1);
+              bc[1] = c.next(0);
+            } catch (Throwable t) {
+              helperFailure[0] = t;
+            }
+          });
+      helper.setDaemon(true);
+      helper.start();
+      helper.join(10_000);
+      assertTrue(!helper.isAlive(), "B and C were blocked by the frozen A");
+      assertEquals(null, helperFailure[0]);
+      long b = bc[0];
+      long later = bc[1];
       assertEquals(1, b);
       assertEquals(0, later);
       assertTrue(later < b, "C should have the smaller ticket although B finished first");

@@ -23,7 +23,7 @@ The foundation is in place: the Maven build with Google Java Style gates, the sh
 | 9 | ABA and stamped references | Lock-free | 10 | `java -cp target/classes handbook.ex09_aba.Demo` | [guide](docs/ex09_aba.md), done |
 | 10 | Bitonic counting network | Wait-free | 12 | `java -cp target/classes handbook.ex10_counting.Demo` | [guide](docs/ex10_counting.md), done |
 | 11 | Treiber stack | Lock-free | 11 | `java -cp target/classes handbook.ex11_treiber.Demo` | [guide](docs/ex11_treiber.md), done |
-| 12 | Elimination backoff stack | Lock-free | 11 | `java -cp target/classes handbook.ex12_elimination.Demo` | planned |
+| 12 | Elimination backoff stack | Lock-free | 11 | `java -cp target/classes handbook.ex12_elimination.Demo` | [guide](docs/ex12_elimination.md), done |
 | 13 | Michael–Scott queue | Lock-free | 10 | `java -cp target/classes handbook.ex13_msqueue.Demo` | [guide](docs/ex13_msqueue.md), done |
 | 14 | Kogan–Petrank queue | Wait-free | beyond AMP | `java -cp target/classes handbook.ex14_wfqueue.Demo` | planned |
 | 15 | Ordered list set | Lock-free; wait-free `contains` | 9 | `java -cp target/classes handbook.ex15_listset.Demo` | [guide](docs/ex15_listset.md), done |

@@ -17,7 +17,7 @@ The foundation is in place: the Maven build with Google Java Style gates, the sh
 | 3 | Building stronger registers | Wait-free | 4 | `java -cp target/classes handbook.ex03_registers.Demo` | [guide](docs/ex03_registers.md), done |
 | 4 | Atomic snapshot | Wait-free | 4 | `java -cp target/classes handbook.ex04_snapshot.Demo` | [guide](docs/ex04_snapshot.md), done |
 | 5 | Consensus | Wait-free | 5 | `java -cp target/classes handbook.ex05_consensus.Demo` | [guide](docs/ex05_consensus.md), done |
-| 6 | Lock-free universal construction | Lock-free | 6 | `java -cp target/classes handbook.ex06_universal_lf.Demo` | planned |
+| 6 | Lock-free universal construction | Lock-free | 6 | `java -cp target/classes handbook.ex06_universal_lf.Demo` | [guide](docs/ex06_universal_lf.md), done |
 | 7 | Wait-free universal construction | Wait-free | 6 | `java -cp target/classes handbook.ex07_universal_wf.Demo` | [guide](docs/ex07_universal_wf.md), done |
 | 8 | Contended counters | Mixed | 5, 7 | `java -cp target/classes handbook.ex08_counters.Demo` | [guide](docs/ex08_counters.md), done |
 | 9 | ABA and stamped references | Lock-free | 10 | `java -cp target/classes handbook.ex09_aba.Demo` | planned |

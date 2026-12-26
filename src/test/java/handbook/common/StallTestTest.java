@@ -72,6 +72,34 @@ class StallTestTest {
   }
 
   @Test
+  void freezeWaitHasItsOwnTimeoutSeparateFromTheOthersTimeout() {
+    StallTest.Gate gate = new StallTest.Gate("w", 1);
+    // The victim reaches the gate only after a short pause, which a 1 ns freeze wait would miss
+    // but the long one covers, while the others still get just the short timeout.
+    boolean ok =
+        StallTest.othersFinish(
+            gate,
+            1,
+            id -> gate.at("w"),
+            1,
+            id -> {},
+            Duration.ofSeconds(20),
+            Duration.ofSeconds(5));
+    assertTrue(ok);
+    assertThrows(
+        AssertionError.class,
+        () ->
+            StallTest.othersFinish(
+                new StallTest.Gate("never", 1),
+                1,
+                id -> {},
+                1,
+                id -> {},
+                Duration.ofMillis(100),
+                Duration.ofSeconds(20)));
+  }
+
+  @Test
   void failsWhenVictimsNeverReachThePoint() {
     StallTest.Gate gate = new StallTest.Gate("never", 1);
     assertThrows(

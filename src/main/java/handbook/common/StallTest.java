@@ -100,6 +100,26 @@ public final class StallTest {
       int others,
       Workers.Body otherBody,
       Duration timeout) {
+    return othersFinish(gate, victims, victimBody, others, otherBody, timeout, timeout);
+  }
+
+  /**
+   * Like {@link #othersFinish(Gate, int, Workers.Body, int, Workers.Body, Duration)} with a
+   * separate, usually longer, wait for the victims to reach the gate, so a short {@code timeout}
+   * for a blocking structure cannot fail the freeze on a loaded machine.
+   *
+   * @param freezeTimeout how long the victims get to reach the hook point
+   * @param timeout how long the others get, and how long each frozen thread gets to join
+   * @return as for the shorter overload
+   */
+  public static boolean othersFinish(
+      Gate gate,
+      int victims,
+      Workers.Body victimBody,
+      int others,
+      Workers.Body otherBody,
+      Duration freezeTimeout,
+      Duration timeout) {
     if (victims != gate.maxFrozen()) {
       throw new IllegalArgumentException(
           "victims (" + victims + ") must equal the gate's quota (" + gate.maxFrozen() + ")");
@@ -123,7 +143,7 @@ public final class StallTest {
     }
     boolean finished;
     try {
-      if (!gate.awaitFrozen(timeout)) {
+      if (!gate.awaitFrozen(freezeTimeout)) {
         // A victim that died before the gate explains the missing arrival better than a timeout.
         Throwable early = victimFailure.get();
         throw new AssertionError(

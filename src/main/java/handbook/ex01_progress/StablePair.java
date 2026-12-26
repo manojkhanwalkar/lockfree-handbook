@@ -71,7 +71,8 @@ public final class StablePair {
   /**
    * Sets the second field. Only one thread may call this method.
    *
-   * <p>Progress: wait-free. Linearization point: the volatile write.
+   * <p>Progress: wait-free: one read and one volatile write, no loop. Linearization point: the
+   * volatile write.
    *
    * @param value the new value
    */
@@ -85,7 +86,8 @@ public final class StablePair {
    * already new, the second still old. A consistent {@link #read} returns one of the states that
    * really existed.
    *
-   * <p>Progress: wait-free. Linearization point: each field's own write; the pair is not atomic.
+   * <p>Progress: wait-free: two calls that are each one read and one volatile write, no loop.
+   * Linearization point: each field's own write; the pair is not atomic.
    *
    * @param value the value for both fields
    */

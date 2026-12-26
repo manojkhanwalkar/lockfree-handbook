@@ -2,6 +2,7 @@ package handbook.ex01_progress;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import handbook.common.Config;
@@ -20,6 +21,14 @@ class StablePairTest {
   private static StablePair pairWith(Consumer<String> adversary, StablePair[] self) {
     self[0] = new StablePair(adversary::accept);
     return self[0];
+  }
+
+  /**
+   * Reads on a helper thread with a deadline, so a progress regression fails instead of hanging.
+   */
+  private static Pair readWithin(StablePair p) {
+    return assertTimeoutPreemptively(
+        Duration.ofSeconds(10), p::read, "read must finish once the adversary stops writing");
   }
 
   @Test
@@ -53,7 +62,7 @@ class StablePairTest {
               }
             },
             self);
-    Pair got = p.read();
+    Pair got = readWithin(p);
     assertEquals(new Pair(1, 1), got, "a pair that really existed");
   }
 
@@ -69,7 +78,7 @@ class StablePairTest {
               }
             },
             self);
-    assertEquals(new Pair(0, 9), p.read());
+    assertEquals(new Pair(0, 9), readWithin(p));
     assertEquals(2, between.get(), "one retry: the first comparison saw second change");
   }
 
@@ -85,7 +94,7 @@ class StablePairTest {
               }
             },
             self);
-    assertEquals(new Pair(4, 0), p.read());
+    assertEquals(new Pair(4, 0), readWithin(p));
     assertEquals(2, between.get(), "one retry: the first comparison saw first change");
   }
 
@@ -102,7 +111,7 @@ class StablePairTest {
               }
             },
             self);
-    assertEquals(new Pair(0, 0), p.read());
+    assertEquals(new Pair(0, 0), readWithin(p));
     assertEquals(2, between.get());
   }
 
@@ -122,7 +131,7 @@ class StablePairTest {
               }
             },
             self);
-    Pair got = p.read();
+    Pair got = readWithin(p);
     // The read needed rounds + 1 comparisons: it made no progress while writes kept landing,
     // then finished on the first round after the writer stopped.
     assertEquals(rounds + 1, between.get());
@@ -132,7 +141,8 @@ class StablePairTest {
   @Test
   void readsAreConsistentWhileRealWriterRuns() {
     // Invariant of write(v): second is either first (both written) or first - 1 (between the two
-    // field writes). A single-collect reader could see (v, v - 5) or (v - 1, v); this one never.
+    // field writes). A single-collect reader could see a torn pair such as (v - 5, v) or (v - 1,
+    // v); this one never.
     StablePair p = new StablePair();
     int writes = 20_000 + Config.random("pair-writes").nextInt(20_000);
     AtomicBoolean writerDone = new AtomicBoolean();

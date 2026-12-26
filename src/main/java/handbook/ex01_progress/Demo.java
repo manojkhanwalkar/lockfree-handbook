@@ -8,7 +8,9 @@ import handbook.common.Workers;
 import handbook.ex01_progress.StablePair.Pair;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.IntConsumer;
 
 /**
  * Shows the four progress guarantees by freezing one thread inside each structure and asking
@@ -28,6 +30,37 @@ public final class Demo {
    * @param args ignored
    */
   public static void main(String[] args) {
+    finish(run(), System::exit);
+  }
+
+  /** Calls {@code exit} with status 1 if the demo failed; does nothing on success. */
+  static void finish(boolean ok, IntConsumer exit) {
+    if (!ok) {
+      exit.accept(1);
+    }
+  }
+
+  /**
+   * Runs all scenarios.
+   *
+   * @return true if every check passed; a failed check is printed and returns false
+   */
+  static boolean run() {
+    return guarded(Demo::runScenarios);
+  }
+
+  /** Runs {@code body}; a failed check is printed and reported as false instead of thrown. */
+  static boolean guarded(Runnable body) {
+    try {
+      body.run();
+      return true;
+    } catch (AssertionError e) {
+      System.out.println("FAILED: " + e.getMessage());
+      return false;
+    }
+  }
+
+  private static void runScenarios() {
     System.out.println("handbook.threads=" + Config.threads() + ", seed " + Config.seed());
     freezeScenario(
         "LockCounter (blocking)", LockCounter::new, "lock.held", Duration.ofMillis(500), false);
@@ -56,6 +89,11 @@ public final class Demo {
       Duration timeout,
       boolean expectFinish) {
     System.out.println("== " + name + ": freeze one thread at " + point + " ==");
+    if (!expectFinish) {
+      System.out.println(
+          "  (expected: blocked threads' stack dumps may follow on stderr; they are the stalled"
+              + " others)");
+    }
     var gate = new StallTest.Gate(point, 1);
     Counter counter = make.apply(gate);
     // The helper starts the victim on a daemon thread, runs the others, and always releases the
@@ -71,6 +109,7 @@ public final class Demo {
                 counter.increment();
               }
             },
+            Duration.ofSeconds(10),
             timeout);
     System.out.println(
         "  other threads finished while it was frozen: " + (finished ? "YES" : "NO (stalled)"));
@@ -130,7 +169,8 @@ public final class Demo {
             }
           }
         });
-    Pair result = self[0].read();
+    Pair result = readWithin(self[0], Duration.ofSeconds(10));
+    check(result != null, "read must finish once the writer stops, but it is still running");
     System.out.println(
         "  the read retried "
             + rounds
@@ -141,10 +181,28 @@ public final class Demo {
     check(result.equals(new Pair(rounds, rounds)), "read must return the last written pair");
   }
 
-  private static void check(boolean ok, String message) {
+  /**
+   * Reads on a daemon thread with a deadline, so a progress regression fails instead of hanging.
+   *
+   * @return the pair, or null if the read had not finished in time
+   */
+  static Pair readWithin(StablePair pair, Duration limit) {
+    AtomicReference<Pair> out = new AtomicReference<>();
+    Thread reader = new Thread(() -> out.set(pair.read()), "demo-reader");
+    reader.setDaemon(true);
+    reader.start();
+    try {
+      reader.join(limit);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError("interrupted", e);
+    }
+    return out.get();
+  }
+
+  static void check(boolean ok, String message) {
     if (!ok) {
-      System.out.println("FAILED: " + message);
-      System.exit(1);
+      throw new AssertionError(message);
     }
   }
 }

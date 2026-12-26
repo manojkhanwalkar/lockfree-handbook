@@ -202,6 +202,7 @@ class CounterTest {
                 c.increment();
               }
             },
+            LONG,
             timeout);
     awaitValue(c, victims + others * 200L);
     return ok;

@@ -36,8 +36,8 @@ public final class FetchAddCounter implements Counter {
   /**
    * Adds one and returns the new value.
    *
-   * <p>Progress: wait-free. The body has no loop and no retry: it takes exactly one atomic step.
-   * Linearization point: the fetch-and-add.
+   * <p>Progress: wait-free where the hardware provides fetch-and-add. The body has no loop and no
+   * retry: it takes exactly one atomic step. Linearization point: the fetch-and-add.
    */
   @Override
   public long increment() {

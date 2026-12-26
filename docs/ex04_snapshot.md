@@ -54,13 +54,13 @@ Both snapshots take a `handbook.common.Hook` (`snap.afterCollect` after each col
     hook.at("snap.beforeWrite");
     // Step 2: single writer, so reading our own slot cannot race with another write. No CAS needed:
     // nobody else can change the slot between this read and the write.
-    Entry<T> old = slots.get(me * STRIDE);
+    Entry<T> old = slots.get(cellIndex(me));
     // LINEARIZATION POINT: the volatile write below makes the new value (and stamp) visible.
-    slots.set(me * STRIDE, new Entry<>(old.stamp() + 1, value, snap));
+    slots.set(cellIndex(me), new Entry<>(old.stamp() + 1, value, snap));
   }
 ```
 
-The scan comes first and is the helping step: it leaves a fresh snapshot in the record for any scanner that sees this slot move twice. The write that follows is the **linearization point**. There is no CAS because only the owner of slot `me` ever writes it. Slots are `16` array cells apart (`STRIDE`) so two writers do not share a cache line; that is a performance choice that no test can prove.
+The scan comes first and is the helping step: it leaves a fresh snapshot in the record for any scanner that sees this slot move twice. The write that follows is the **linearization point**. There is no CAS because only the owner of slot `me` ever writes it. Slots are `16` array cells apart (`STRIDE`), and slot 0 starts one stride in (`cellIndex(i) = (i + 1) * STRIDE`) so no writer shares a cache line with a neighbour or the array header; that is a performance choice that no test can prove.
 
 **`scanCounted()`** (`scan()` returns just its list):
 
@@ -119,7 +119,7 @@ Reading the loop: `previous` and `current` are two reusable arrays, so a scan al
 ```java
   private void collect(Entry<T>[] into) {
     for (int i = 0; i < slotCount; i++) {
-      into[i] = slots.get(i * STRIDE);
+      into[i] = slots.get(cellIndex(i));
     }
   }
 ```

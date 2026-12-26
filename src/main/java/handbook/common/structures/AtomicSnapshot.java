@@ -40,7 +40,10 @@ public final class AtomicSnapshot<T> {
    * are 64 bytes, a typical cache line. The array base is not line-aligned, so this keeps two slots
    * at least a line apart without promising exact alignment.
    */
-  private static final int STRIDE = 16;
+  public static final int STRIDE = 16;
+
+  /** Largest slot count whose padded array length {@code (n + 1) * STRIDE} fits an int. */
+  private static final int MAX_SLOTS = Integer.MAX_VALUE / STRIDE - 1;
 
   /**
    * An immutable slot content. Immutable so that one volatile reference write publishes all three
@@ -62,8 +65,10 @@ public final class AtomicSnapshot<T> {
   public record Scan<T>(List<T> values, int collects) {}
 
   /**
-   * Slot {@code i} lives at index {@code i * STRIDE}. Written only by the writer of slot {@code i}
-   * (volatile write through the array); read by every scanner (volatile read).
+   * Slot {@code i} lives at index {@code (i + 1) * STRIDE}; the first {@code STRIDE} cells stay
+   * unused so that slot 0 does not share a cache line with the array header. Written only by the
+   * writer of slot {@code i} (volatile write through the array); read by every scanner (volatile
+   * read).
    */
   private final AtomicReferenceArray<Entry<T>> slots;
 
@@ -76,7 +81,7 @@ public final class AtomicSnapshot<T> {
   /**
    * Creates a snapshot of {@code n} slots, all holding {@code initial}, with no pause points.
    *
-   * @param n the number of slots, at least 1
+   * @param n the number of slots, at least 1 and small enough that the padded array fits an int
    * @param initial the initial value of every slot
    */
   public AtomicSnapshot(int n, T initial) {
@@ -96,17 +101,35 @@ public final class AtomicSnapshot<T> {
     if (n < 1) {
       throw new IllegalArgumentException("n must be at least 1: " + n);
     }
+    if (n > MAX_SLOTS) {
+      throw new IllegalArgumentException("n must be at most " + MAX_SLOTS + ": " + n);
+    }
     Objects.requireNonNull(initial, "initial");
     this.slotCount = n;
     this.hook = Objects.requireNonNull(hook, "hook");
-    this.slots = new AtomicReferenceArray<>(n * STRIDE);
+    this.slots = new AtomicReferenceArray<>((n + 1) * STRIDE);
     List<T> all = Collections.nCopies(n, initial);
     for (int i = 0; i < n; i++) {
-      slots.set(i * STRIDE, new Entry<>(0, initial, all));
+      slots.set(cellIndex(i), new Entry<>(0, initial, all));
     }
   }
 
-  /** Returns the number of slots. */
+  /**
+   * Returns the array index of a slot's cell; neighbouring slots are {@link #STRIDE} apart and the
+   * first slot is {@code STRIDE} cells in. Exposed so a test can check the padding.
+   *
+   * @param slot the slot number, at least 0
+   * @return the index into the backing array
+   */
+  public static int cellIndex(int slot) {
+    return (slot + 1) * STRIDE;
+  }
+
+  /**
+   * Returns the number of slots.
+   *
+   * <p>Progress: wait-free (a constant). Linearization point: none; the value never changes.
+   */
   public int size() {
     return slotCount;
   }
@@ -136,9 +159,9 @@ public final class AtomicSnapshot<T> {
     hook.at("snap.beforeWrite");
     // Step 2: single writer, so reading our own slot cannot race with another write. No CAS needed:
     // nobody else can change the slot between this read and the write.
-    Entry<T> old = slots.get(me * STRIDE);
+    Entry<T> old = slots.get(cellIndex(me));
     // LINEARIZATION POINT: the volatile write below makes the new value (and stamp) visible.
-    slots.set(me * STRIDE, new Entry<>(old.stamp() + 1, value, snap));
+    slots.set(cellIndex(me), new Entry<>(old.stamp() + 1, value, snap));
   }
 
   /**
@@ -217,7 +240,7 @@ public final class AtomicSnapshot<T> {
   /** Reads every slot once, in index order, into {@code into}. Each read is volatile. */
   private void collect(Entry<T>[] into) {
     for (int i = 0; i < slotCount; i++) {
-      into[i] = slots.get(i * STRIDE);
+      into[i] = slots.get(cellIndex(i));
     }
   }
 

@@ -225,19 +225,55 @@ class AtomicSnapshotTest {
     }
   }
 
+  /** Slots are a cache line apart and slot 0 does not sit at the array's start. */
+  @Test
+  void slotsArePaddedAndStayInBounds() {
+    assertEquals(16, AtomicSnapshot.STRIDE);
+    assertTrue(AtomicSnapshot.cellIndex(0) >= AtomicSnapshot.STRIDE);
+    for (int slot = 0; slot < 8; slot++) {
+      assertEquals(
+          AtomicSnapshot.STRIDE,
+          AtomicSnapshot.cellIndex(slot + 1) - AtomicSnapshot.cellIndex(slot));
+    }
+    int n = 5;
+    AtomicSnapshot<Integer> s = new AtomicSnapshot<>(n, 0);
+    for (int slot = 0; slot < n; slot++) {
+      s.update(slot, slot + 1);
+    }
+    assertEquals(List.of(1, 2, 3, 4, 5), s.scan());
+    assertTrue(AtomicSnapshot.cellIndex(n - 1) < (n + 1) * AtomicSnapshot.STRIDE);
+  }
+
+  @Test
+  void rejectsSlotCountsWhoseArrayLengthOverflows() {
+    assertThrows(IllegalArgumentException.class, () -> new AtomicSnapshot<>(1 << 28, 0));
+    assertThrows(IllegalArgumentException.class, () -> new AtomicSnapshot<>(Integer.MAX_VALUE, 0));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new AtomicSnapshot<>(Integer.MAX_VALUE / AtomicSnapshot.STRIDE, 0));
+  }
+
   /**
    * The pitfall. Writer W scans (sees [0, 0]), then is frozen before its write. Slot 1 moves to 7,
    * so [0, 0] is now stale. A scan starts, and after its first collect W writes slot 0 with the
    * stale embedded snapshot [0, 0]. The scan sees slot 0 change <em>once</em>. Borrowing here would
    * return [0, 0], a state that never existed during the scan. The scan must instead carry on and
    * return the clean collect [5, 7].
+   *
+   * <p>Second half: after the scan's second collect, the scanner itself updates slot 0 again (to 6,
+   * from inside the hook, with a guard against its own nested scan), so the third collect sees slot
+   * 0 move a <em>second</em> time. The scan may now borrow, and must borrow the snapshot in the
+   * LATEST record of slot 0 ([5, 7]), not the one in the first moved record ([0, 0], the stale
+   * snapshot W wrote).
    */
   @Test
   void singleChangeIsNotEnoughToBorrowSnapshot() throws Exception {
     CountDownLatch frozen = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     AtomicBoolean armed = new AtomicBoolean();
-    AtomicBoolean released = new AtomicBoolean();
+    AtomicInteger hooks = new AtomicInteger();
+    AtomicBoolean nested = new AtomicBoolean();
+    AtomicSnapshot<?>[] self = new AtomicSnapshot<?>[1];
     Thread[] writer = new Thread[1];
     // assertTimeoutPreemptively runs the scan on its own thread, so the scanner records itself.
     Thread[] scanner = new Thread[1];
@@ -252,12 +288,26 @@ class AtomicSnapshotTest {
               } else if (point.equals("snap.afterCollect")
                   && Thread.currentThread() == scanner[0]
                   && armed.get()
-                  && released.compareAndSet(false, true)) {
-                // After the scan's first collect: let W write its stale record, and wait for it.
-                release.countDown();
-                joinOrFail(writer[0]);
+                  && !nested.get()) {
+                int call = hooks.incrementAndGet();
+                if (call == 1) {
+                  // After the first collect: let W write its stale record, and wait for it.
+                  release.countDown();
+                  joinOrFail(writer[0]);
+                } else if (call == 2) {
+                  // After the second collect: slot 0 (seen to move once) moves again.
+                  nested.set(true);
+                  try {
+                    @SuppressWarnings("unchecked")
+                    AtomicSnapshot<Integer> me = (AtomicSnapshot<Integer>) self[0];
+                    me.update(0, 6);
+                  } finally {
+                    nested.set(false);
+                  }
+                }
               }
             });
+    self[0] = s;
     writer[0] = new Thread(() -> s.update(0, 5), "writer-0");
     writer[0].setDaemon(true);
     try {
@@ -272,8 +322,11 @@ class AtomicSnapshotTest {
                 scanner[0] = Thread.currentThread();
                 return s.scanCounted();
               });
-      assertEquals(List.of(5, 7), scan.values(), "borrowed a snapshot after only one change");
-      assertEquals(3, scan.collects(), "one changed collect, then a clean pair");
+      assertEquals(
+          List.of(5, 7),
+          scan.values(),
+          "borrowed a stale or first-moved snapshot (expected [5, 7])");
+      assertEquals(3, scan.collects(), "two changed collects, borrow on the third");
     } finally {
       release.countDown();
     }

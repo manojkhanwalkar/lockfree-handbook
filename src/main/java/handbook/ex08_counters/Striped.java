@@ -50,9 +50,11 @@ public final class Striped implements Counter {
   /**
    * Returns the total.
    *
-   * <p>Progress: wait-free, one read per cell. Linearization point: none in general; the result is
-   * exact only if no increment overlaps the call. With increments of +1 only, it still lies between
-   * the totals at the start and the end of the call (see {@link StripedCounter#sum}).
+   * <p>Progress: wait-free, one read per cell. Linearizable here because every delta is +1: each
+   * cell only grows and the total goes up one unit at a time, so there is an instant during the
+   * call at which the total equals the result; that instant is the linearization point (it exists,
+   * but is not a single step of this method). {@code StripedCounter#sum} with mixed deltas has no
+   * such point.
    *
    * @return the sum of all cells
    */
@@ -61,6 +63,7 @@ public final class Striped implements Counter {
     return cells.sum();
   }
 
+  /** {@inheritDoc} Wait-free, no shared state; no linearization point. */
   @Override
   public String name() {
     return "Striped";

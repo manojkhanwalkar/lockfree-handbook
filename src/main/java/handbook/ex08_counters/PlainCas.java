@@ -81,11 +81,18 @@ public final class PlainCas implements Counter {
     return value.get();
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>Progress: wait-free, one read of a {@code LongAdder}. Not linearizable while increments run
+   * (it sums striped cells one by one); exact once they stop. No linearization point.
+   */
   @Override
   public long failedCas() {
     return failures.sum();
   }
 
+  /** {@inheritDoc} Wait-free, no shared state; no linearization point. */
   @Override
   public String name() {
     return "PlainCas";

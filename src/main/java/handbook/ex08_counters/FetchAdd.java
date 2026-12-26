@@ -45,7 +45,8 @@ public final class FetchAdd implements Counter {
   public void increment(int me) {
     // Test hook: a stall test may freeze us here; nobody waits for us.
     hook.at("increment.beforeAdd");
-    // LINEARIZATION POINT: the add cannot fail, so there is nothing to retry.
+    // LINEARIZATION POINT: the add cannot fail, so there is nothing to retry. Note: a hook-based
+    // test cannot see a loop placed after the hook; the one-step bound comes from there being none.
     value.getAndIncrement();
   }
 
@@ -61,6 +62,7 @@ public final class FetchAdd implements Counter {
     return value.get();
   }
 
+  /** {@inheritDoc} Wait-free, no shared state; no linearization point. */
   @Override
   public String name() {
     return "FetchAdd";

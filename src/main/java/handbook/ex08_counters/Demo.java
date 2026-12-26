@@ -69,10 +69,11 @@ public final class Demo {
 
   /**
    * Scenario 2: {@code sum()} read while an add is running. Two cells hold 1 and 0, so the total is
-   * 1 and, because we only <em>move</em> the one unit between cells, it is always 1. A hook runs
-   * between the sum's two cell reads and moves the unit from cell 1 to cell 0. The sum has already
-   * read cell 0 (before the move) and now reads cell 1 (after it), so it answers 0: a total the
-   * counter never held. Contrast example 4, whose snapshot cannot do this.
+   * 1 and, because we only <em>move</em> the one unit between cells, the total is 1 before and
+   * after the move and is never 0 (it is briefly 2 between the two adds). A hook runs between the
+   * sum's two cell reads and moves the unit from cell 1 to cell 0. The sum has already read cell 0
+   * (before the move) and now reads cell 1 (after it), so it answers 0: a total the counter never
+   * held. Contrast example 4, whose snapshot cannot do this.
    */
   private static void tornSum() {
     System.out.println("== Scenario 2: sum() is not an atomic snapshot ==");
@@ -94,7 +95,10 @@ public final class Demo {
     check(quiet == 1, "a quiet sum must be exact, saw " + quiet);
     armed.set(true);
     long torn = counter.sum();
-    System.out.println("  sum while the unit moves between cells: " + torn + " (it was always 1)");
+    System.out.println(
+        "  sum while the unit moves between cells: "
+            + torn
+            + " (the total was 1 before and after, never 0)");
     check(torn == 0, "expected the torn value 0, saw " + torn);
     long after = counter.sum();
     System.out.println("  sum after the move finished: " + after);

@@ -10,21 +10,28 @@ import java.util.concurrent.atomic.AtomicLongArray;
  * docs/ex08_counters.md}); reused by example 25.
  *
  * <p>The cells live in one {@link AtomicLongArray}, but only every {@link #STRIDE}th element is
- * used. Sixteen {@code long}s are 128 bytes, so two threads' cells never share a 64-byte cache
- * line; without that gap, two threads writing neighbouring cells would still fight over one line
- * ("false sharing").
+ * used, and the first stride is left empty. Sixteen {@code long}s are 128 bytes, so two threads'
+ * cells never share a 64-byte cache line; without that gap, two threads writing neighbouring cells
+ * would still fight over one line ("false sharing"). The leading stride keeps slot 0's cell away
+ * from the array's header (and from this object's fields), which every {@code add} reads.
  *
  * <pre>
- *   index:   0 . . . . . . . . . . . . . . . 16 . . . . . . . . . . . . . . 32 ...
- *   cell:   [slot 0 ..... 15 unused longs ..][slot 1 ..... 15 unused longs ..][slot 2 ...
+ *   index:  0 .. 15 (padding)   16 . . . . . 31   32 . . . . . 47   48 ...
+ *   cell:  [ 16 unused longs ][ slot 0 + padding ][ slot 1 + padding ][ slot 2 ...
  * </pre>
  *
  * <p>{@link #sum()} is <em>not</em> an atomic snapshot while adds are running: it reads the cells
  * one after another, so it can mix values from different moments (see {@link #sum()}).
  */
 public final class StripedCounter {
-  /** Distance between two used cells, in {@code long}s (128 bytes, two cache lines). */
+  /**
+   * Distance between two used cells, in {@code long}s (128 bytes, two cache lines); also the length
+   * of the unused padding before the first cell.
+   */
   public static final int STRIDE = 16;
+
+  /** Largest slot count whose padded array length {@code (slots + 1) * STRIDE} fits an int. */
+  private static final int MAX_SLOTS = Integer.MAX_VALUE / STRIDE - 1;
 
   /**
    * One element per stride. Cell {@code i} is written only by {@code getAndAdd} from the thread
@@ -56,26 +63,32 @@ public final class StripedCounter {
    *
    * @param slots how many threads (slot ids {@code 0..slots-1}) may add
    * @param hook the pause points, usually a stall-test gate
-   * @throws IllegalArgumentException if {@code slots} is not positive
+   * @throws IllegalArgumentException if {@code slots} is not positive or so large that the padded
+   *     array length would overflow an {@code int}
    */
   public StripedCounter(int slots, Hook hook) {
     if (slots <= 0) {
       throw new IllegalArgumentException("slots must be positive");
     }
+    if (slots > MAX_SLOTS) {
+      throw new IllegalArgumentException("slots must be at most " + MAX_SLOTS);
+    }
     this.slots = slots;
-    this.cells = new AtomicLongArray(slots * STRIDE);
+    this.cells = new AtomicLongArray((slots + 1) * STRIDE);
     this.hook = Objects.requireNonNull(hook, "hook");
   }
 
   /**
    * Returns the array index of a slot's cell; the indexes of neighbouring slots are {@link #STRIDE}
-   * apart.
+   * apart, and slot 0 starts one stride in (leading padding).
+   *
+   * <p>Progress: wait-free, pure arithmetic on no shared state; no linearization point.
    *
    * @param slot a slot id
    * @return the index into the backing array
    */
   public static int cellIndex(int slot) {
-    return slot * STRIDE;
+    return (slot + 1) * STRIDE;
   }
 
   /**
@@ -94,7 +107,8 @@ public final class StripedCounter {
     // Test hook: a stall test may freeze us here; no other thread waits for us.
     hook.at("add.beforeAdd");
     // LINEARIZATION POINT: one atomic add on a cell nobody else writes to (when slots are unique).
-    // It cannot fail and cannot be undone by others, so there is no retry.
+    // It cannot fail and cannot be undone by others, so there is no retry. Note: a hook-based test
+    // cannot see a loop placed after the hook; the one-step bound comes from this code having none.
     cells.getAndAdd(cellIndex(slot), delta);
   }
 
@@ -123,6 +137,8 @@ public final class StripedCounter {
 
   /**
    * Returns the number of slots.
+   *
+   * <p>Progress: wait-free, reads an immutable field; no linearization point.
    *
    * @return the slot count given at construction
    */

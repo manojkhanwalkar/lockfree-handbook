@@ -23,7 +23,7 @@ The price of striping is in reading: adding the sheets takes time, and people ma
 | `BackoffCas` | The same loop, but waits a random growing time after a failed CAS. Lock-free. |
 | `FetchAdd` | One `getAndIncrement`. Wait-free. |
 | `Striped` | Adapter over `StripedCounter`; the worker id is the slot id. Wait-free. |
-| `handbook.common.structures.StripedCounter` | The shared structure: an `AtomicLongArray` with cells 16 `long`s apart; `add(slot, delta)`, `sum()`. |
+| `handbook.common.structures.StripedCounter` | The shared structure: an `AtomicLongArray` with cells 16 `long`s apart, after one unused stride of padding; `add(slot, delta)`, `sum()`. |
 | `Demo` | Throughput and failed CAS per success at 1, 2, 4 and max threads, then the torn `sum()`. |
 
 From `handbook.common` it uses `Hook` and `Backoff`. The tests also use `LinChecker`, `StallTest`, `Workers` and `Config`.
@@ -84,7 +84,7 @@ The `Backoff` object is created only after the first loss, so the uncontended pa
   }
 ```
 
-Slot `i` lives at index `i * 16`. Sixteen `long`s are 128 bytes, so two threads' cells never share a 64-byte cache line (otherwise neighbouring cells would still fight over one line: false sharing).
+Slot `i` lives at index `(i + 1) * 16`. Sixteen `long`s are 128 bytes, so two threads' cells never share a 64-byte cache line (otherwise neighbouring cells would still fight over one line: false sharing). The `+ 1` is a leading stride of padding: without it, slot 0's cell would sit at index 0, right behind the array header and next to the object fields that every `add` reads, so it would share a cache line with them. A reviewer measured that as a 5 to 10 times slowdown for the threads using slots 0 to 3 compared with slots 1 to 4. The array length is `(slots + 1) * 16`, and the constructor rejects slot counts for which that would overflow an `int`.
 
 **StripedCounter.sum** (verbatim):
 
@@ -106,8 +106,8 @@ Slot `i` lives at index `i * 16`. Sixteen `long`s are 128 bytes, so two threads'
 
 ```
  FetchAdd / PlainCas                 StripedCounter (cells 16 longs apart)
-   all threads write ONE cell          slot 0        slot 1        slot 2
-   value: [ 41 ]                      [ 17 ......][ 12 ......][ 12 ......]   sum = 41
+   all threads write ONE cell          pad          slot 0      slot 1      slot 2
+   value: [ 41 ]                      [ unused ][ 17 ....][ 12 ....][ 12 ....]   sum = 41
 ```
 
 Two threads on `PlainCas`:
@@ -122,7 +122,7 @@ CAS(5, 6) succeeds  <-- LP                                     6
                                 CAS(6, 7) succeeds  <-- LP     7
 ```
 
-And the pitfall, `sum()` racing with a move of one unit between two cells (the total is always 1):
+And the pitfall, `sum()` racing with a move of one unit between two cells (the total is 1 before and after, and never 0):
 
 ```
 sum() reads cell 0 = 0
@@ -135,9 +135,9 @@ sum() returns 0          (the counter never held 0)
 
 **Linearization points.** `PlainCas` and `BackoffCas` increment at the successful CAS; `FetchAdd` at its `getAndIncrement`; `Striped` at the `getAndAdd` on the caller's cell. `sum()` of the single-cell versions is one read, so it linearizes there.
 
-**`Striped.sum()`.** If no increment overlaps it, the result is exact. If increments of +1 overlap it, each cell only grows, so the result is at least the total when the call began and at most the total when it ended. The total goes up one unit at a time, so it equalled the result at some instant in between: with +1 increments it is still linearizable, and the tests check this with `LinChecker`. With mixed deltas (for example `add(1, -1)`) it is not: `Demo` scenario 2 and `StripedCounterTest` show a total of 0 that never existed. Compare example 4, whose snapshot is atomic.
+**`Striped.sum()`.** If no increment overlaps it, the result is exact. If increments of +1 overlap it, each cell only grows, so the result is at least the total when the call began and at most the total when it ended. The total goes up one unit at a time, so it equalled the result at some instant in between: with +1 increments it is still linearizable, and the tests check this with `LinChecker`. With mixed deltas (for example `add(0, +1)` then `add(1, -1)`, which takes the total 1 to 2 to 1) it is not: `Demo` scenario 2 and `StripedCounterTest` show a sum of 0 although the total was never 0. Compare example 4, whose snapshot is atomic.
 
-**Progress.** A CAS in `PlainCas` or `BackoffCas` fails only because another increment succeeded, so some thread always finishes (lock-free), but one thread may lose forever. `FetchAdd` and `Striped` take at most one step per call whatever others do (wait-free); a test counts hook calls to show exactly one step per increment, and stall tests freeze one thread, then three of four, and show the rest still finish.
+**Progress.** A CAS in `PlainCas` or `BackoffCas` fails only because another increment succeeded, so some thread always finishes (lock-free), but one thread may lose forever. `FetchAdd` and `Striped` take at most one step per call whatever others do (wait-free); a test counts hook calls and shows one pass per increment through the point before the atomic operation (it cannot see a retry loop placed after that point, so the one-step bound comes from the code simply having no loop), and stall tests freeze one thread, then three of four, and show the rest still finish.
 
 ## 8. Run it
 
@@ -148,32 +148,32 @@ java -cp target/classes handbook.ex08_counters.Demo
 Sample output (numbers vary):
 
 ```
-handbook.seed=-4006763555423256774 (replay with -Dhandbook.seed=-4006763555423256774)
-== Scenario 1: throughput and CAS failures, seed -4006763555423256774
-   1 threads  PlainCas   48,518,641 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
-   1 threads  BackoffCas 30,220,866 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
-   1 threads  FetchAdd   73,709,893 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
-   1 threads  Striped    47,983,551 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
-   2 threads  PlainCas   12,654,072 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.134
-   2 threads  BackoffCas 81,736,792 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
-   2 threads  FetchAdd   50,684,854 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
-   2 threads  Striped    70,963,570 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
-   4 threads  PlainCas   5,737,360 ops/s (indicative only, not a benchmark)  failed CAS per success: 1.085
-   4 threads  BackoffCas 88,803,608 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.001
-   4 threads  FetchAdd   51,210,865 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
-   4 threads  Striped    74,797,274 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
-   8 threads  PlainCas   5,879,372 ops/s (indicative only, not a benchmark)  failed CAS per success: 1.692
-   8 threads  BackoffCas 39,164,662 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.075
-   8 threads  FetchAdd   45,957,234 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
-   8 threads  Striped    109,245,084 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
+handbook.seed=-8200304139850063858 (replay with -Dhandbook.seed=-8200304139850063858)
+== Scenario 1: throughput and CAS failures, seed -8200304139850063858
+   1 threads  PlainCas   49,255,758 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
+   1 threads  BackoffCas 25,505,861 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
+   1 threads  FetchAdd   64,014,073 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
+   1 threads  Striped    30,760,963 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
+   2 threads  PlainCas   40,546,777 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.029
+   2 threads  BackoffCas 50,304,189 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.009
+   2 threads  FetchAdd   56,400,275 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
+   2 threads  Striped    164,652,487 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
+   4 threads  PlainCas   12,750,742 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.585
+   4 threads  BackoffCas 59,990,697 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.018
+   4 threads  FetchAdd   45,958,369 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
+   4 threads  Striped    180,317,571 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
+   8 threads  PlainCas   3,484,804 ops/s (indicative only, not a benchmark)  failed CAS per success: 1.772
+   8 threads  BackoffCas 28,315,698 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.119
+   8 threads  FetchAdd   45,053,500 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
+   8 threads  Striped    414,490,591 ops/s (indicative only, not a benchmark)  failed CAS per success: 0.000
 == Scenario 2: sum() is not an atomic snapshot ==
   sum with nothing running: 1
-  sum while the unit moves between cells: 0 (it was always 1)
+  sum while the unit moves between cells: 0 (the total was 1 before and after, never 0)
   sum after the move finished: 1
 OK
 ```
 
-What to notice: with one thread nobody fails. As threads are added, `PlainCas` fails more CASes per success than it succeeds (1.085 at 4 threads) while `BackoffCas` almost never fails, and `FetchAdd` and `Striped` never retry. Throughput figures are indicative only: do not conclude from them that one version always wins. The final lines show the torn `sum()`.
+What to notice: with one thread nobody fails. As threads are added, `PlainCas` fails more and more CASes per success (0.585 at 4 threads, 1.772 at 8 in this run) while `BackoffCas` rarely fails, and `FetchAdd` and `Striped` never retry. Throughput figures come from one machine in one run and are indicative only: the numbers move a lot between runs, so do not conclude from them that one version always wins. The final lines show the torn `sum()`.
 
 ## 9. Common mistakes
 
@@ -190,6 +190,6 @@ The nearest JDK class is `java.util.concurrent.atomic.LongAdder`, which stripes 
 
 ## 11. Try it yourself
 
-1. Change `StripedCounter.STRIDE` to 1 and compare the Demo's 8-thread throughput (indicative only). Then restore it.
+1. Change `StripedCounter.STRIDE` to 1 and compare the Demo's 8-thread throughput (indicative only). Then restore it. Also try removing the leading `+ 1` padding from `cellIndex` and the array length, and compare slots 0 to 3 with slots 1 to 4.
 2. Add `decrement` to `Counter`. Which versions stay exact, and what can `Striped.sum()` return now?
 3. Give `PlainCas` a `Backoff` that parks immediately and watch failed CAS per success change.

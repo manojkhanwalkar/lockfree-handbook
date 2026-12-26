@@ -97,7 +97,12 @@ class CountersTest {
     assertEquals(1, self[0].failedCas());
   }
 
-  /** Wait-free versions take one step per call: the hook fires exactly once per increment. */
+  /**
+   * The hook fires exactly once per increment: one pass per call through the point before the
+   * atomic operation. This does <em>not</em> prove a step bound, because a retry loop placed after
+   * the hook would be invisible here. The one-step bound comes from the code having no loop
+   * (reviewed by reading); the test only guards against a loop that re-enters the hook.
+   */
   @ParameterizedTest
   @MethodSource("waitFreeVersions")
   void waitFreeVersionsTakeExactlyOneStepPerCall(Version v) {
@@ -114,7 +119,8 @@ class CountersTest {
           }
         });
     // Read the step count first: Striped.sum() also calls the hook (sum.afterCell, once per cell).
-    assertEquals((long) threads * perThread, steps.get(), "no retries: one step per increment");
+    assertEquals(
+        (long) threads * perThread, steps.get(), "one pass through the pre-op hook per increment");
     assertEquals((long) threads * perThread, c.sum());
     assertEquals(0, c.failedCas());
   }

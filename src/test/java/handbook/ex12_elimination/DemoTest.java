@@ -17,6 +17,12 @@ class DemoTest {
     assertTrue(assertTimeoutPreemptively(Duration.ofSeconds(30), Demo::run));
   }
 
+  /** {@code main} exits only on failure, so a passing run just returns. */
+  @Test
+  void mainReturnsNormallyWhenTheChecksPass() {
+    assertTimeoutPreemptively(Duration.ofSeconds(30), () -> Demo.main(new String[0]));
+  }
+
   @Test
   void failedCheckIsReportedAsFalseNotAnExit() {
     assertFalse(Demo.guarded(() -> Demo.check(false, "boom")));

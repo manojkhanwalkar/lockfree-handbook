@@ -1,10 +1,9 @@
 package handbook.ex25_pipeline;
 
 /**
- * How a pipeline thread waits when it has nothing to do: a few spins, then yields, then short
- * sleeps. It never spins for long, so it works on a single core (where a spinning thread would keep
- * the very thread it waits for off the CPU) and does not burn a core while a worker is frozen. One
- * instance per waiting thread.
+ * How a pipeline thread waits when it has nothing to do: a few spins, then yields, then 1 ms
+ * sleeps. The yields matter on a single core, where a spinning thread keeps the very thread it
+ * waits for off the CPU. One instance per waiting thread.
  */
 final class Waiter {
   private static final int SPINS = 32;

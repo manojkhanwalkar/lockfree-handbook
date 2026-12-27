@@ -281,8 +281,8 @@ public final class EventPipeline {
    *
    * <p>Progress: <em>blocking</em>, not lock-free. If the worker that reads the ring is frozen, the
    * ring fills and this call never returns (until {@link #close()}). It waits with a {@code
-   * Waiter}, which spins briefly, then yields, then sleeps, so a waiting producer does not burn a
-   * core. Linearization point: as for {@link #trySubmit} on the attempt that succeeds.
+   * Waiter}, which spins briefly, then yields, then sleeps 1 ms between looks. Linearization point:
+   * as for {@link #trySubmit} on the attempt that succeeds.
    *
    * @param producer this caller's producer id
    * @param event the event
@@ -464,7 +464,7 @@ public final class EventPipeline {
           }
           continue;
         }
-        // Not finished and nothing to do: wait without burning the core.
+        // Not finished and nothing to do: wait (spin, then yield, then sleep).
         idleWaiter.await();
       }
       // Publish the tail of the count, so the final snapshot equals the final total.

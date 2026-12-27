@@ -13,8 +13,8 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 /**
- * Progress: threads frozen at a hook point must not stop the others. The others begin with moves
- * on the victims' own pair of cells, so they meet the frozen operation and have to help it.
+ * Progress: threads frozen at a hook point must not stop the others. The others begin with moves on
+ * the victims' own pair of cells, so they meet the frozen operation and have to help it.
  */
 class FrozenThreadTest {
   private static final Duration LIMIT = Duration.ofSeconds(60);

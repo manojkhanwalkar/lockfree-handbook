@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import handbook.common.Config;
 import handbook.common.History;
 import handbook.common.LinChecker;
-import handbook.common.StallTest;
 import handbook.common.Workers;
 import java.time.Duration;
 import java.util.ArrayList;

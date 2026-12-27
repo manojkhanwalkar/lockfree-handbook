@@ -347,6 +347,7 @@ class EventPipelineTest {
           var refused = new AtomicBoolean();
           var blockedReturned = new AtomicBoolean();
           var helperFailure = new AtomicReference<Throwable>();
+          var feederFailure = new AtomicReference<Throwable>();
           // Producer 1 always runs on this one helper thread: the ring's single producer.
           Thread stuck =
               new Thread(
@@ -367,13 +368,26 @@ class EventPipelineTest {
                   },
                   "stuck-producer");
           stuck.setDaemon(true);
+          // Producer 0 runs on its own thread, so a stalled worker 1 would fail the latch wait
+          // below with a message instead of blocking this thread inside submit.
+          Thread feeder =
+              new Thread(
+                  () -> {
+                    try {
+                      for (long id : toOne) {
+                        pipeline.submit(0, event(id)); // producer 0 feeds worker 1 only
+                      }
+                      pipeline.finish(0);
+                    } catch (Throwable t) {
+                      feederFailure.set(t);
+                    }
+                  },
+                  "feeder");
+          feeder.setDaemon(true);
           try {
             pipeline.start();
             stuck.start();
-            for (long id : toOne) {
-              pipeline.submit(0, event(id)); // producer 0 feeds worker 1 only
-            }
-            pipeline.finish(0);
+            feeder.start();
             assertTrue(
                 otherDone.await(10, TimeUnit.SECONDS),
                 "worker 1 stopped while worker 0 was frozen");
@@ -382,10 +396,15 @@ class EventPipelineTest {
             assertEquals(0L, pipeline.progress().perWorker().get(0), "worker 0 should be stuck");
             assertTrue(refused.get(), "trySubmit should refuse when the ring is full");
             assertFalse(blockedReturned.get(), "submit returned while its ring was still full");
+          } catch (Throwable t) {
+            pipeline.close(); // unblock the producers so no thread outlives a failed run
+            throw t;
           } finally {
             gate.release();
           }
           stuck.join(10_000);
+          feeder.join(10_000);
+          assertEquals(null, feederFailure.get(), "feeder failed: " + feederFailure.get());
           assertEquals(null, helperFailure.get(), "producer thread failed: " + helperFailure.get());
           assertTrue(blockedReturned.get(), "submit did not finish after worker 0 was released");
           drained(pipeline);

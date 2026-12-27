@@ -11,13 +11,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import handbook.common.Hook;
 import handbook.common.Workers;
 import java.time.Duration;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 /** Sequential behaviour and the contracts: identity, nulls, empty lists, duplicates, cleanup. */
+@Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class MultiCasTest {
   private final MultiCas mcas = new MultiCas();
 
@@ -187,5 +190,54 @@ class MultiCasTest {
   @Test
   void hookNoneIsTheDefault() {
     assertTrue(new MultiCas(Hook.NONE).compareAndSet(List.of()));
+  }
+
+  /** A list whose {@code size()} is stale: it grew before {@code toArray()} was called. */
+  private static final class Grown extends AbstractList<Update<?>> {
+    private final List<Update<?>> real;
+
+    Grown(List<Update<?>> real) {
+      this.real = real;
+    }
+
+    @Override
+    public Update<?> get(int index) {
+      return real.get(index);
+    }
+
+    @Override
+    public int size() {
+      return 1;
+    }
+
+    @Override
+    public <T> T[] toArray(T[] a) {
+      return real.toArray(a);
+    }
+  }
+
+  @Test
+  void checksUseTheEntriesTheCallActuallyTakes() {
+    List<Update<?>> real = new ArrayList<>();
+    List<Cell<Tag>> cells = new ArrayList<>();
+    for (int i = 0; i <= MultiCas.MAX_CELLS; i++) {
+      var tag = new Tag("v" + i);
+      cells.add(new Cell<>(tag));
+      real.add(new Update<>(cells.get(i), tag, new Tag("w" + i)));
+    }
+    assertThrows(IllegalArgumentException.class, () -> mcas.compareAndSet(new Grown(real)));
+    for (Cell<Tag> c : cells) {
+      assertTrue(c.holdsPlainValue(), "no descriptor may be left by a rejected call");
+    }
+    assertSame(cells.get(0).slot.get(), mcas.read(cells.get(0)));
+  }
+
+  @Test
+  void duplicateCellIsFoundEvenWhenTheListGrewAfterSize() {
+    var a = new Tag("a");
+    var cell = new Cell<Tag>(a);
+    List<Update<?>> real = List.of(new Update<>(cell, a, new Tag("a1")), new Update<>(cell, a, a));
+    assertThrows(IllegalArgumentException.class, () -> mcas.compareAndSet(new Grown(real)));
+    assertSame(a, mcas.read(cell));
   }
 }

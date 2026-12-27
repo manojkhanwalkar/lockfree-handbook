@@ -34,8 +34,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p><b>Hook points</b> (for stall tests): {@code mcas.beforePlace.<i>} (about to place an {@code
  * Install} in the i-th cell of the sorted list), {@code mcas.afterPlace} (an {@code Install} is in
  * a cell, not yet completed), {@code mcas.afterInstall} (the descriptor is in a cell), {@code
- * mcas.beforeStatus} (about to decide), {@code mcas.afterStatus} (decided, descriptors still in
- * cells).
+ * mcas.beforeSettle} (an {@code Install} is being settled; the status was read, the CAS not yet),
+ * {@code mcas.beforeStatus} (about to decide), {@code mcas.afterStatus} (decided, descriptors still
+ * in cells).
  *
  * <p>The class is not final only so that the broken variants in this package can override {@link
  * #installOrder} and {@link #place}.
@@ -97,15 +98,19 @@ public class MultiCas {
    *
    * <p><b>Linearization point:</b> a successful call linearizes at the CAS of the descriptor's
    * status to {@code SUCCEEDED}, which may be executed by a helper thread, always between this
-   * call's invocation and return. A failed call linearizes at the read in which a cell was seen
-   * holding a plain value different from its expected one (also within the call, also possibly by a
-   * helper): the call changes nothing. If another operation's descriptor is in a cell, the cell
-   * logically holds that operation's expected value until it is decided, and its new value (if it
-   * succeeded) afterwards.
+   * call's invocation and return. A failed call linearizes at the mismatch read (a cell seen
+   * holding a plain value different from its expected one) of the thread whose CAS of the status to
+   * {@code FAILED} wins; the mismatch read of a thread whose CAS loses is not a linearization
+   * point, because the status was already decided by another thread, and the call then returns what
+   * that decision says. If another operation's descriptor is in a cell, the cell logically holds
+   * that operation's expected value until it is decided, and its new value (if it succeeded)
+   * afterwards.
    *
-   * <p><b>Cleanup:</b> when the call returns, the status is decided and this thread has replaced
-   * its descriptor in every cell with the final value. An {@code Install} left by a stale helper is
-   * undone by that helper before it returns.
+   * <p><b>Cleanup:</b> when the call returns, the status is decided and this thread has made one
+   * pass replacing the descriptor in every cell with the final value. That is not a promise that no
+   * internal object of this operation is left: a stale helper may still hold an {@code Install} in
+   * a cell, or may put the descriptor back after this pass; the helper undoes it itself, so the
+   * cells are plain once every helper has finished.
    *
    * @param updates the entries; no cell may appear twice
    * @return true if all cells changed, false if none did
@@ -115,14 +120,16 @@ public class MultiCas {
    */
   public boolean compareAndSet(List<Update<?>> updates) {
     Objects.requireNonNull(updates, "updates");
-    int n = updates.size();
+    // Take the array once: a shared list may grow or shrink between size() and toArray(), and every
+    // check below must be about the very entries the descriptor will be built from.
+    Update<?>[] given = updates.toArray(new Update<?>[0]);
+    int n = given.length;
     if (n == 0) {
       return true; // vacuously true: no cell is touched, so any instant in the call is a valid LP
     }
     if (n > MAX_CELLS) {
       throw new IllegalArgumentException("at most " + MAX_CELLS + " cells, got " + n);
     }
-    Update<?>[] given = updates.toArray(new Update<?>[0]);
     for (Update<?> u : given) {
       Objects.requireNonNull(u, "updates must not contain null");
     }
@@ -147,9 +154,10 @@ public class MultiCas {
    * <p>If the cell holds an {@code Install} or a descriptor, this thread helps that operation to
    * completion and reads again.
    *
-   * <p><b>Progress:</b> lock-free (one read when no operation is in flight in the cell; otherwise a
-   * bounded amount of helping per operation found). <b>Linearization point:</b> the read of the
-   * slot that returned a plain value; that value is the cell's value at that instant.
+   * <p><b>Progress:</b> lock-free, with no bound on the steps (one read when no operation is in
+   * flight in the cell; otherwise it helps and reads again, and keeps going while the cell keeps
+   * showing new operations). <b>Linearization point:</b> the read of the slot that returned a plain
+   * value; that value is the cell's value at that instant.
    *
    * @param cell the cell to read; not null
    * @param <T> the value type
@@ -195,8 +203,8 @@ public class MultiCas {
         // Every cell holds d (descriptors leave a cell only after the status is decided), or one
         // holds a mismatch. One CAS decides for everybody; if it fails, someone decided first.
         hook.at("mcas.beforeStatus");
-        // LINEARIZATION POINT of a successful call (verdict SUCCEEDED) and the moment a failed
-        // call is settled (verdict FAILED; the mismatch read above is its linearization point).
+        // LINEARIZATION POINT of a successful call (verdict SUCCEEDED). For verdict FAILED this CAS
+        // picks the winner: the mismatch read of the thread whose CAS wins is the call's point.
         d.status.compareAndSet(Status.UNDECIDED, verdict);
       }
     }
@@ -268,6 +276,7 @@ public class MultiCas {
    */
   private void complete(Install a) {
     boolean open = a.descriptor.status.get() == Status.UNDECIDED;
+    hook.at("mcas.beforeSettle"); // a stall here makes the status we just read stale
     // If the status was decided before we read it, the operation is over and must not come back:
     // restore what the cell held. If it was open when we read it, place the descriptor. The CAS
     // fails if another thread already settled this very Install (it never matches a newer one).

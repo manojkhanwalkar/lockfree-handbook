@@ -28,7 +28,7 @@ There is one subtlety. A helper may decide to put a note on box B because it saw
 | `UnsortedMultiCas`, `UnconditionalMultiCas` | Broken on purpose: no sorting, no conditional install. Package-private. |
 | `Schedule`, `Tag`, `Demo` | The scripted schedules, a value with identity, and the demo. |
 
-From `handbook.common` it uses `Hook`, `StallTest.Gate` and `Workers`; the tests add `LinChecker`, `History` and `Config`.
+From `handbook.common` it uses `Hook`, `StallTest.Gate`, `Workers` and `Config`; the tests add `LinChecker` and `History`.
 
 Cells are separate objects, each with its own `AtomicReference`; unlike the per-thread arrays of example 8 they are not padded, because the program decides which cells exist and a padded cell would double its size for no taught benefit. Two cells allocated next to each other can share a cache line, so a heavily contended pair of cells may be slower than the algorithm suggests.
 
@@ -39,7 +39,7 @@ Cells are separate objects, each with its own `AtomicReference`; unlike the per-
 **help** (verbatim) decides the operation and cleans up. Any number of threads may run it for the same descriptor:
 
 ```java
-private void help(Descriptor d) {
+  private void help(Descriptor d) {
     if (d.status.get() == Status.UNDECIDED) {
       Status verdict = Status.SUCCEEDED;
       for (int i = 0; i < d.entries.length; i++) {
@@ -57,8 +57,8 @@ private void help(Descriptor d) {
         // Every cell holds d (descriptors leave a cell only after the status is decided), or one
         // holds a mismatch. One CAS decides for everybody; if it fails, someone decided first.
         hook.at("mcas.beforeStatus");
-        // LINEARIZATION POINT of a successful call (verdict SUCCEEDED) and the moment a failed
-        // call is settled (verdict FAILED; the mismatch read above is its linearization point).
+        // LINEARIZATION POINT of a successful call (verdict SUCCEEDED). For verdict FAILED this CAS
+        // picks the winner: the mismatch read of the thread whose CAS wins is the call's point.
         d.status.compareAndSet(Status.UNDECIDED, verdict);
       }
     }
@@ -70,12 +70,14 @@ private void help(Descriptor d) {
       // Fails if another helper already swapped it, or if the cell never held d; both are fine.
       u.cell().slot.compareAndSet(d, finalValue);
     }
-  }```
+  }
+```
 
 **install** (verbatim) is the loop for one cell. It is where helping happens:
 
 ```java
-private Step install(Descriptor d, int index) {
+  @SuppressWarnings("ReferenceEquality") // identity is the point: the very reference we expect
+  private Step install(Descriptor d, int index) {
     Update<?> u = d.entries[index];
     AtomicReference<Object> slot = u.cell().slot;
     Object expected = u.expected();
@@ -106,12 +108,13 @@ private Step install(Descriptor d, int index) {
       }
       // Whether or not the CAS won, look again: the cell now says what happened.
     }
-  }```
+  }
+```
 
 **place** and **complete** (verbatim) are the conditional install:
 
 ```java
-boolean place(Install a) {
+  boolean place(Install a) {
     // The CAS compares identity: the cell must still hold the very reference we read earlier. A
     // fresh Install per attempt means a stale helper can never reuse an old placement.
     if (!a.cell.slot.compareAndSet(a.expected, a)) {
@@ -121,18 +124,23 @@ boolean place(Install a) {
     complete(a);
     return true;
   }
-private void complete(Install a) {
+
+  // ... (Javadoc of complete omitted)
+
+  private void complete(Install a) {
     boolean open = a.descriptor.status.get() == Status.UNDECIDED;
+    hook.at("mcas.beforeSettle"); // a stall here makes the status we just read stale
     // If the status was decided before we read it, the operation is over and must not come back:
     // restore what the cell held. If it was open when we read it, place the descriptor. The CAS
     // fails if another thread already settled this very Install (it never matches a newer one).
     a.cell.slot.compareAndSet(a, open ? a.descriptor : a.expected);
-  }```
+  }
+```
 
 **read** (verbatim) never returns an internal object:
 
 ```java
-public <T> T read(Cell<T> cell) {
+  public <T> T read(Cell<T> cell) {
     Objects.requireNonNull(cell, "cell");
     while (true) {
       // One volatile read. A plain value is the answer: no operation in flight covers this cell.
@@ -148,14 +156,15 @@ public <T> T read(Cell<T> cell) {
         return value;
       }
     }
-  }```
+  }
+```
 
 ### Guarantees, one by one
 
 | Method | Progress | Linearization point |
 |---|---|---|
 | `compareAndSet`, success | lock-free | the CAS of the status to `SUCCEEDED`, possibly executed by a helper, always inside the call |
-| `compareAndSet`, failure | lock-free | the read in which a cell was seen holding a plain value other than the expected one (possibly by a helper, inside the call); nothing changes |
+| `compareAndSet`, failure | lock-free | the mismatch read (a cell seen holding a plain value other than the expected one) of the thread whose CAS of the status to `FAILED` wins; a losing thread's mismatch read is not a linearization point. Nothing changes |
 | `compareAndSet`, empty list | wait-free (no shared access) | none needed; any instant of the call |
 | `read` | lock-free | the read of the slot that returned a plain value |
 
@@ -195,7 +204,7 @@ T1: resumes, finds the status decided, returns true
 
 **The ABA-like risk.** Comparison is by identity, as for `AtomicReference`. If a cell returns to a reference it held before, a caller who read that reference earlier cannot tell, and its call can succeed: exactly as with one CAS, and the guarantee is the one CAS gives (at the linearization point every cell held the expected reference). What the design adds is that *stale helpers* cannot exploit it to corrupt a finished operation, because of the conditional install and the status checks. To avoid the caller-level risk, store a fresh object for every write, as the demo does with `Units`.
 
-**No descriptors left behind.** A call returns only after it has swapped its descriptor out of every cell; an `Install` made by a stale helper is undone by that helper before it moves on, and any `read` or rival that meets it completes it earlier. The tests assert that no cell holds an internal object after each scenario and after every stress run.
+**No descriptors left behind, once everyone has finished.** A call returns after one pass that swaps its descriptor out of every cell, but that does not mean no cell holds an internal object at that instant: a stale helper may still have an `Install` of the finished operation in a cell (it undoes it itself, and any `read` or rival that meets it completes it earlier), and a concurrent completer can put the descriptor back after the owner's pass, to be swapped out again by whoever runs `help` next. So the cells are plain once every helper has finished. The tests assert that no cell holds an internal object after each scenario and after every stress run (all threads joined), and `staleHelperCleansUpItsInstallAfterTheOperationIsDecided` covers the stale-helper path.
 
 **Test limits.** Stall tests prove that other threads finish while one is frozen at a hook point; they cannot show lock-freedom in general. The tests also cannot detect a missing release/acquire edge on the status or the slot: on x86 plain loads and stores are already ordered the way the algorithm needs, so a mutant that weakened those accesses would pass here.
 

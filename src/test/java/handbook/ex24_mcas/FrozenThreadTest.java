@@ -64,7 +64,14 @@ class FrozenThreadTest {
               StallTest.othersFinish(
                   gate,
                   victims,
-                  id -> move(m, cells, 0, 1, new Random(id)),
+                  id -> {
+                    // A victim whose move fails (a rival finished the other's operation first and
+                    // changed the cells) tries again until the gate has frozen all the victims.
+                    Random r = new Random(id);
+                    while (gate.arrivals() < victims) {
+                      move(m, cells, 0, 1, r);
+                    }
+                  },
                   others,
                   id -> {
                     Random r = Config.random("stall" + id);

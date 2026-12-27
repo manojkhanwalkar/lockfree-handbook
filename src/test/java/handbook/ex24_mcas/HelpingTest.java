@@ -202,4 +202,27 @@ class HelpingTest {
           assertTrue(f.cellA.holdsPlainValue() && f.cellB.holdsPlainValue());
         });
   }
+
+  /**
+   * Linearization point of a failed call: the status CAS decides for everybody. The victim saw a
+   * mismatch and is about to write FAILED; a rival makes the call applicable and a reader decides
+   * SUCCEEDED first. The victim's late FAILED must lose, so it returns true.
+   */
+  @Test
+  void lateFailedVerdictLosesToTheDecisionOfAnotherThread() {
+    var f = new Fixture("mcas.beforeStatus");
+    scenario(
+        f,
+        () -> {
+          var x = new Tag("x");
+          assertTrue(f.mcas.compareAndSet(List.of(new Update<>(f.cellB, f.b0, x)))); // B mismatches
+          f.freezeVictim(f.both()); // the victim saw x in B and holds verdict FAILED
+          assertTrue(f.mcas.compareAndSet(List.of(new Update<>(f.cellB, x, f.b0))));
+          assertSame(f.a1, f.mcas.read(f.cellA)); // a helper installs B and decides SUCCEEDED
+          f.finishVictim();
+          assertSame(f.a1, f.mcas.read(f.cellA));
+          assertSame(f.b1, f.mcas.read(f.cellB));
+          assertEquals(true, f.victimResult.get(), "the operation took effect, so it returns true");
+        });
+  }
 }

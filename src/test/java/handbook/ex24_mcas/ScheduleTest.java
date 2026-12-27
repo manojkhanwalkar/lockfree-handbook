@@ -12,10 +12,13 @@ import handbook.common.StallTest;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 /** The scripted schedules on the correct class and on each broken variant. */
+@Timeout(value = 120, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class ScheduleTest {
   private static final Duration LIMIT = Duration.ofSeconds(60);
 
@@ -66,7 +69,8 @@ class ScheduleTest {
 
   @Test
   void helpersReportStuckOrFailedThreads() {
-    var parked = Schedule.daemon("parked", () -> sleepQuietly(), new AtomicReference<>(), 0);
+    var stop = new CountDownLatch(1);
+    var parked = Schedule.daemon("parked", () -> awaitQuietly(stop), new AtomicReference<>(), 0);
     parked.start();
     try {
       var e =
@@ -77,6 +81,7 @@ class ScheduleTest {
       assertThrows(AssertionError.class, () -> Schedule.join(parked, "parked"));
       assertTrue(Thread.interrupted(), "the interrupt flag must be kept");
     } finally {
+      stop.countDown();
       parked.interrupt();
     }
     var failure = new AtomicReference<Throwable>(new IllegalStateException("boom"));
@@ -95,9 +100,9 @@ class ScheduleTest {
     assertTrue(Thread.interrupted());
   }
 
-  private static void sleepQuietly() {
+  private static void awaitQuietly(CountDownLatch latch) {
     try {
-      Thread.sleep(10_000);
+      latch.await();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }

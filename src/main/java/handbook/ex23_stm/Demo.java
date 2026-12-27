@@ -225,7 +225,12 @@ public final class Demo {
     check(stopped, "the re-check should stop the body");
   }
 
-  /** x and y sum to 100; a rival moves 10 across between our two opens. */
+  /**
+   * Opens x and y (which sum to 100) while a rival moves 10 across between the two opens.
+   *
+   * @param recheck whether open re-checks its status
+   * @return the sum the body saw
+   */
   static long zombieSum(boolean recheck) {
     Atomically stm = new Atomically(new Aggressive(), Hook.NONE, 5, recheck);
     TxObject<Cell> x = cell(60);

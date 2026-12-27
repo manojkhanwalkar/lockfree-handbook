@@ -68,7 +68,7 @@ class ConcurrentTest {
 
   /** The same, with the more aggressive manager: it must stay correct, whatever its speed. */
   @Test
-  void aggressiveManagerAlsoKeepsTheTotal() {
+  void aggressiveManagerAlsoKeepsTotal() {
     Guard.run(() -> {
       Atomically stm = new Atomically(new Aggressive(), handbook.common.Hook.NONE, 1_000_000);
       Bank bank = new Bank(stm, 4, 100);

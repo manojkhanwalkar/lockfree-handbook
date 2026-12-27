@@ -56,7 +56,7 @@ class SequentialTest {
   }
 
   @Test
-  void initialValueIsCopiedAndPeekReturnsACopy() {
+  void initialValueIsCopiedAndPeekReturnsCopies() {
     Guard.run(() -> {
       Cell initial = new Cell(1);
       TxObject<Cell> a = new TxObject<>(initial, Cell::copy);
@@ -158,7 +158,7 @@ class SequentialTest {
   }
 
   @Test
-  void openOutsideATransactionIsRejected() {
+  void openOutsideTransactionIsRejected() {
     Guard.run(() -> {
       TxObject<Cell> a = cell(1);
       IllegalStateException e = Guard.thrown(IllegalStateException.class, a::open);

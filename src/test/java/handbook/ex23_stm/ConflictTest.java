@@ -73,7 +73,7 @@ class ConflictTest {
   }
 
   @Test
-  void politeManagerAbortsAFrozenOwnerAfterExactlyMaxWaits() {
+  void politeManagerAbortsFrozenOwnerAfterExactlyMaxWaits() {
     Guard.run(() -> {
       List<Integer> waits = new ArrayList<>();
       Atomically stm = new Atomically(new Polite(3, waits::add));
@@ -102,7 +102,7 @@ class ConflictTest {
   }
 
   @Test
-  void openingAnObjectOwnedByACommittedOrAbortedTransactionTakesTheRightVersion() {
+  void openingObjectOfCommittedOrAbortedOwnerTakesRightVersion() {
     Guard.run(() -> {
       Atomically stm = new Atomically();
       TxObject<Cell> a = cell(1);
@@ -131,31 +131,6 @@ class ConflictTest {
     });
   }
 
-  /**
-   * The pitfall. Objects x and y always sum to 100. A transaction opens x, is aborted and overtaken
-   * by a transaction that moves 10 from x to y and commits, then opens y. With the status re-check
-   * it is stopped at y; without it the body would hold the old x (60) and the new y (50) and see
-   * 110.
-   */
-  private static long zombieSum(boolean recheck) {
-    Atomically stm = new Atomically(new Aggressive(), Hook.NONE, 5, recheck);
-    TxObject<Cell> x = cell(60);
-    TxObject<Cell> y = cell(40);
-    Transaction slow = stm.begin();
-    Cell oldX = slow.within(x::open);
-    // The rival aborts "slow" by opening x, moves 10 across and commits.
-    Transaction fast = stm.begin();
-    fast.within(() -> {
-      x.open().value -= 10;
-      y.open().value += 10;
-      return null;
-    });
-    assertTrue(fast.commit());
-    assertEquals(Transaction.Status.ABORTED, slow.status());
-    Cell newY = slow.within(y::open);
-    return oldX.value + newY.value;
-  }
-
   @Test
   void recheckStopsTheBodyBeforeItSeesAnInconsistentPair() {
     Guard.run(() -> {
@@ -180,13 +155,13 @@ class ConflictTest {
   void withoutTheRecheckTheBodyHoldsAnInconsistentPair() {
     Guard.run(() -> {
       // Teaching variant only: 60 (old x) + 50 (new y) is a total that never existed.
-      assertEquals(110, zombieSum(false));
-      Guard.thrown(TransactionAbortedException.class, () -> zombieSum(true));
+      assertEquals(110, Demo.zombieSum(false));
+      Guard.thrown(TransactionAbortedException.class, () -> Demo.zombieSum(true));
     });
   }
 
   @Test
-  void anAbortedBodyThatOpensNothingMoreKeepsAConsistentButStaleView() {
+  void abortedBodyThatOpensNothingMoreKeepsConsistentStaleView() {
     Guard.run(() -> {
       Atomically stm = new Atomically(new Aggressive());
       TxObject<Cell> x = cell(60);
@@ -214,7 +189,7 @@ class ConflictTest {
    * script then starts a new rival, and so on. Nobody ever commits.
    */
   @Test
-  void aggressiveManagersLivelockOnAScriptedSchedule() {
+  void aggressiveManagersLivelockOnScriptedSchedule() {
     Guard.run(() -> {
       int maxAttempts = 25;
       TxObject<Cell> a = cell(0);
@@ -247,7 +222,7 @@ class ConflictTest {
   }
 
   @Test
-  void theSameRivalLetsUsThroughUnderAPoliteManager() {
+  void sameRivalLetsUsThroughUnderPoliteManager() {
     Guard.run(() -> {
       // The same collision as above, but the waiting gives the rival time to commit first.
       TxObject<Cell> a = cell(0);
@@ -274,7 +249,7 @@ class ConflictTest {
   }
 
   @Test
-  void aTransactionAbortedWhileWaitingStopsInsteadOfWaitingOn() {
+  void transactionAbortedWhileWaitingStopsInsteadOfWaitingOn() {
     Guard.run(() -> {
       TxObject<Cell> a = cell(0);
       int[] waits = {0};
@@ -318,7 +293,7 @@ class ConflictTest {
   }
 
   @Test
-  void anAbortedCommitIsRetriedAndThenSucceeds() {
+  void abortedCommitIsRetriedAndThenSucceeds() {
     Guard.run(() -> {
       Atomically stm = new Atomically();
       TxObject<Cell> a = cell(0);

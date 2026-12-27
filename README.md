@@ -34,7 +34,7 @@ The foundation is in place: the Maven build with Google Java Style gates, the sh
 | 20 | Work-stealing scheduler | Lock-free scheduling | 16, 18 | `java -cp target/classes handbook.ex20_scheduler.Demo` | [guide](docs/ex20_scheduler.md), done |
 | 21 | Hazard pointers | Lock-free; wait-free scan | 19 | `java -cp target/classes handbook.ex21_hazard.Demo` | [guide](docs/ex21_hazard.md), done |
 | 22 | Epoch-based reclamation | Wait-free `pin`; reclamation can stall | 19 | `java -cp target/classes handbook.ex22_epoch.Demo` | [guide](docs/ex22_epoch.md), done |
-| 23 | Software transactional memory | Obstruction-free | 20 | `java -cp target/classes handbook.ex23_stm.Demo` | planned |
+| 23 | Software transactional memory | Obstruction-free | 20 | `java -cp target/classes handbook.ex23_stm.Demo` | [guide](docs/ex23_stm.md), done |
 | 24 | Multi-word CAS | Lock-free | beyond AMP | `java -cp target/classes handbook.ex24_mcas.Demo` | planned |
 | 25 | Capstone: event pipeline | Mixed, per stage | several | `java -cp target/classes handbook.ex25_pipeline.Demo` | planned |
 

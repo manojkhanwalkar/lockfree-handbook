@@ -45,7 +45,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * (one detector fetch-and-add, one deque push or steal attempt). Task bodies are arbitrary code and
  * may block or loop; a continuation cannot run before all its children did, so one stuck child
  * holds back its ancestors, which is inherent to fork/join. Idle workers back off and pause for a
- * few microseconds at a time, so an idle pool still uses a little CPU.
+ * few microseconds at a time; after about {@value #IDLE_ROUNDS_BEFORE_SLEEP} fruitless rounds a
+ * worker sleeps 1 ms at a time (so a sleeping worker notices new work up to a millisecond late, and
+ * an idle pool costs little CPU, see the guide for the measured number).
  *
  * <p><b>Limits.</b> Each worker's deque holds at most {@code maxQueuedPerWorker} tasks; a {@link
  * Task.Forker#fork} beyond that throws. At most {@value #INBOX_LIMIT} invocations wait to be picked
@@ -66,6 +68,15 @@ public final class StealingPool implements AutoCloseable {
    * How many times the caller of {@code invoke} polls with backoff before it sleeps 1 ms a time.
    */
   private static final int POLLS_BEFORE_SLEEP = 2_000;
+
+  /**
+   * How many fruitless rounds (nothing to pop, steal or take) a worker backs off for before it
+   * sleeps 1 ms a time.
+   */
+  static final int IDLE_ROUNDS_BEFORE_SLEEP = 1_000;
+
+  /** The longest wait honoured, so deadline arithmetic cannot overflow (about 146 years). */
+  private static final long MAX_WAIT_NANOS = Long.MAX_VALUE / 2;
 
   /** How long {@link #close()} waits for each worker thread. */
   private static final long CLOSE_JOIN_MILLIS = 5_000L;
@@ -91,6 +102,8 @@ public final class StealingPool implements AutoCloseable {
   private final boolean brokenOrder;
   private final int inboxLimit;
   private volatile boolean closed;
+  // Counts the 1 ms sleeps of waiting callers; lets a test see that the sleeping phase was reached.
+  private final AtomicLong callerSleeps = new AtomicLong();
 
   /**
    * Creates a pool and starts its daemon worker threads.
@@ -115,9 +128,12 @@ public final class StealingPool implements AutoCloseable {
   /**
    * Creates a pool with pause points, and optionally the wrong release order (package-private, for
    * the tests and the demo). The hook is also given to the deques, so their pause points work.
-   * Pause points: {@code pool.fork.beforePush} (child counted, not yet visible) and {@code
+   * Pause points: {@code pool.fork.beforePush} (child counted, not yet visible), {@code
    * pool.finish.between} (only when a continuation is being scheduled: between counting it and
-   * releasing the finished unit, or, in the broken order, between the release and the counting).
+   * releasing the finished unit, or, in the broken order, between the release and the counting) and
+   * {@code pool.finish.beforePush} (the continuation is counted, not yet pushed; a throwing hook
+   * stands for a failing push) and {@code pool.invoke.beforeClaim} (a root is about to be attached
+   * to its run).
    */
   StealingPool(
       int workerCount, int maxQueuedPerWorker, Hook hook, boolean brokenOrder, int inboxLimit) {
@@ -165,28 +181,41 @@ public final class StealingPool implements AutoCloseable {
     if (closed) {
       throw new IllegalStateException("pool is closed");
     }
+    // Before anything is counted or enqueued: a huge timeout must not fail after the run started.
+    final long deadline = System.nanoTime() + waitNanos(timeout);
     if (inboxSize.incrementAndGet() > inboxLimit) {
       inboxSize.decrementAndGet();
       throw new IllegalStateException("too many invocations are waiting");
     }
-    if (root.run != null) {
+    Run run = new Run();
+    hook.at("pool.invoke.beforeClaim");
+    // One CAS decides who may use the task: two threads that invoke the same root at once cannot
+    // both pass (a check followed by a write would let both through and count the root twice).
+    if (!root.claim(run)) {
       inboxSize.decrementAndGet();
       throw new IllegalStateException("task was already forked or invoked");
     }
-    Run run = new Run();
-    root.run = run;
     // Count the root BEFORE it is visible: the count is 1 from here until the run finishes.
     run.detector.beforeVisible();
     inbox.add(root);
-    await(run, timeout);
+    await(run, timeout, deadline);
     Throwable failure = run.failure.get();
     if (failure != null) {
       throw new CompletionException(failure);
     }
   }
 
-  private void await(Run run, Duration timeout) throws InterruptedException, TimeoutException {
-    long deadline = System.nanoTime() + timeout.toNanos();
+  /** The wait in nanoseconds, capped; a negative or unrepresentable huge negative one is 0. */
+  private static long waitNanos(Duration timeout) {
+    try {
+      return Math.max(0L, Math.min(timeout.toNanos(), MAX_WAIT_NANOS));
+    } catch (ArithmeticException tooBig) {
+      return timeout.isNegative() ? 0L : MAX_WAIT_NANOS;
+    }
+  }
+
+  private void await(Run run, Duration timeout, long deadline)
+      throws InterruptedException, TimeoutException {
     var backoff = new Backoff(16, 1024);
     int polls = 0;
     // The caller polls the count: spinning and short pauses at first, so a small run returns at
@@ -208,6 +237,7 @@ public final class StealingPool implements AutoCloseable {
         backoff.backoff();
       } else {
         try {
+          callerSleeps.incrementAndGet();
           TimeUnit.MILLISECONDS.sleep(1);
         } catch (InterruptedException e) {
           // Cancel the run and report the interrupt, as the check above does for the other phase.
@@ -235,6 +265,20 @@ public final class StealingPool implements AutoCloseable {
       result.add(new WorkerStats(w.id, w.unitsRun, w.unitsStolen, w.stealsAborted.get()));
     }
     return result;
+  }
+
+  /** Returns how many 1 ms sleeps waiting callers made (for tests). */
+  long callerSleeps() {
+    return callerSleeps.get();
+  }
+
+  /** Returns how many 1 ms idle sleeps the workers made in total (for tests). */
+  long idleSleeps() {
+    long sum = 0;
+    for (Worker w : workers) {
+      sum += w.idleSleeps.get();
+    }
+    return sum;
   }
 
   /** Returns the number of workers. Wait-free, a constant; it has no linearization point. */
@@ -278,6 +322,9 @@ public final class StealingPool implements AutoCloseable {
     // The task whose body is running on this worker, or null. Only this worker touches it.
     private Task current;
     private boolean sawAbort;
+    // Consecutive fruitless rounds; past IDLE_ROUNDS_BEFORE_SLEEP the worker sleeps 1 ms a time.
+    private int idleRounds;
+    final AtomicLong idleSleeps = new AtomicLong();
 
     Worker(int id, int maxQueued) {
       this.id = id;
@@ -296,12 +343,28 @@ public final class StealingPool implements AutoCloseable {
         if (unit == null) {
           // Nothing anywhere. If a steal only lost a race, work exists: retry at once.
           if (!sawAbort) {
-            backoff.backoff();
+            idle();
           }
           continue;
         }
         backoff.reset();
+        idleRounds = 0;
         runUnit(unit);
+      }
+    }
+
+    /** One fruitless round: back off at first, after sustained idleness sleep 1 ms. */
+    private void idle() {
+      if (idleRounds < IDLE_ROUNDS_BEFORE_SLEEP) {
+        idleRounds++;
+        backoff.backoff();
+        return;
+      }
+      idleSleeps.incrementAndGet();
+      try {
+        TimeUnit.MILLISECONDS.sleep(1);
+      } catch (InterruptedException e) {
+        // Nobody interrupts a worker on purpose (close() uses the flag); the loop re-checks it.
       }
     }
 
@@ -356,10 +419,20 @@ public final class StealingPool implements AutoCloseable {
           run.fail(t);
         } finally {
           current = null;
+          // A body that caught an interrupt and restored the flag must not leak it: the flag would
+          // make the idle sleep fail at once (a busy loop) and break the next run's sleeps.
+          Thread.interrupted();
         }
       }
+      // The accounting must not kill the worker or skip the release, whatever is thrown: the
+      // failure is recorded for the caller and the worker carries on.
+      // (bodyFinished and completed only touch atomics and fields, so they cannot throw.)
       Task next = continuation ? completed(unit) : bodyFinished(unit);
-      release(run, next);
+      try {
+        release(run, next);
+      } catch (Throwable t) {
+        run.fail(t);
+      }
     }
 
     /** The body returned: release its part of {@code pending}; maybe schedule the continuation. */
@@ -413,15 +486,29 @@ public final class StealingPool implements AutoCloseable {
           deque.push(next);
         }
       } else {
-        if (next != null) {
-          // Count the continuation before it is visible, so a thief cannot finish it uncounted.
-          run.detector.beforeVisible();
-          deque.push(next);
-          hook.at("pool.finish.between");
+        try {
+          if (next != null) {
+            // Count the continuation before it is visible, so a thief cannot finish it uncounted.
+            run.detector.beforeVisible();
+            try {
+              hook.at("pool.finish.beforePush");
+              deque.push(next);
+            } catch (Throwable t) {
+              // Not scheduled: take the count back (this unit still holds the run above zero).
+              run.detector.afterFinished();
+              throw t;
+            }
+            hook.at("pool.finish.between");
+          }
+        } catch (Throwable t) {
+          // Record the failure BEFORE the release below can bring the count to zero, or the caller
+          // could return normally while the failure is still on its way.
+          run.fail(t);
+        } finally {
+          // Only now release the finished unit, even if scheduling threw: the count is at least 1
+          // until the run is done. The caller polls the detector, so there is nobody to signal.
+          run.detector.afterFinished();
         }
-        // Only now release the finished unit: the count is at least 1 until the run is done. The
-        // caller polls the detector, so there is nobody to signal when this reaches zero.
-        run.detector.afterFinished();
       }
     }
 
@@ -432,12 +519,11 @@ public final class StealingPool implements AutoCloseable {
       if (parent == null || Thread.currentThread() != thread) {
         throw new IllegalStateException("fork is only valid inside compute, on the worker thread");
       }
-      if (child.run != null) {
+      Run run = parent.run;
+      if (!child.claim(run)) {
         throw new IllegalStateException("task was already forked or invoked");
       }
-      Run run = parent.run;
       child.parent = parent;
-      child.run = run;
       parent.forked = true;
       // Count the child twice over BEFORE it is visible: in its parent's pending count (so the
       // parent cannot finish without it) and in the run's detector (so the run cannot end).
@@ -447,14 +533,14 @@ public final class StealingPool implements AutoCloseable {
       try {
         // The push publishes the child; a thief may run and finish it at once.
         deque.push(child);
-      } catch (IllegalStateException full) {
-        // Not scheduled: take the counts back. Neither can reach zero, because the parent's body
-        // still holds its own part of both.
+      } catch (Throwable failed) {
+        // Not scheduled (deque full, or any Error): take the counts back. Neither can reach zero,
+        // because the parent's body still holds its own part of both.
         run.detector.afterFinished();
         parent.pending.decrementAndGet();
         child.run = null;
         child.parent = null;
-        throw full;
+        throw failed;
       }
     }
   }

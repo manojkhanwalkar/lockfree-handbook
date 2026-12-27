@@ -29,7 +29,7 @@ public final class TerminationDetector {
   /**
    * Counts one more unit. Call before the unit becomes visible to any other thread.
    *
-   * <p>Progress: wait-free where the hardware provides fetch-and-add (one {@code getAndIncrement},
+   * <p>Progress: wait-free where the hardware provides fetch-and-add (one {@code incrementAndGet},
    * no loop). Linearization point: that increment.
    */
   public void beforeVisible() {

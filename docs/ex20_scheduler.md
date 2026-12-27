@@ -4,7 +4,7 @@ Package `handbook.ex20_scheduler`. Classes: `StealingPool`, `Task`, `Termination
 
 ## 1. What you will learn
 
-You will build a small fork/join pool. Every worker owns a deque of tasks; it runs its newest task first and, when it has nothing to do, steals the oldest task of a random victim. A parent task never waits for its children: it counts them, and the child that finishes last schedules the parent's continuation. The pool knows when a run is over by counting outstanding units, and the order of that counting is the pitfall of this example. Progress guarantee: **scheduling is lock-free** (the pieces are wait-free where the hardware provides fetch-and-add); task bodies are arbitrary code, and idle workers back off and pause briefly. AMP chapters: 16 and 18.
+You will build a small fork/join pool. Every worker owns a deque of tasks; it runs its newest task first and, when it has nothing to do, steals the oldest task of a random victim. A parent task never waits for its children: it counts them, and the child that finishes last schedules the parent's continuation. The pool knows when a run is over by counting outstanding units, and the order of that counting is the pitfall of this example. Progress guarantee: **scheduling is lock-free** (the pieces are wait-free where the hardware provides fetch-and-add); task bodies are arbitrary code, and idle workers back off, then sleep 1 ms at a time (measured idle cost in section 8). AMP chapters: 16 and 18.
 
 ## 2. The problem
 
@@ -43,8 +43,10 @@ A **unit** is one scheduled piece of work: a task body, or a task's continuation
     public void fork(Task child) {
       ...
       Run run = parent.run;
+      if (!child.claim(run)) {
+        throw new IllegalStateException("task was already forked or invoked");
+      }
       child.parent = parent;
-      child.run = run;
       parent.forked = true;
       // Count the child twice over BEFORE it is visible: ...
       parent.pending.incrementAndGet();
@@ -53,12 +55,12 @@ A **unit** is one scheduled piece of work: a task body, or a task's continuation
       try {
         // The push publishes the child; a thief may run and finish it at once.
         deque.push(child);
-      } catch (IllegalStateException full) {
-        // Not scheduled: take the counts back. ...
+      } catch (Throwable failed) {
+        // Not scheduled (deque full, or any Error): take the counts back. ...
         run.detector.afterFinished();
         parent.pending.decrementAndGet();
         ...
-        throw full;
+        throw failed;
       }
     }
 ```
@@ -84,10 +86,18 @@ A **unit** is one scheduled piece of work: a task body, or a task's continuation
           run.fail(t);
         } finally {
           current = null;
+          // A body that caught an interrupt and restored the flag must not leak it: ...
+          Thread.interrupted();
         }
       }
+      // The accounting must not kill the worker or skip the release, whatever is thrown: ...
+      // (bodyFinished and completed only touch atomics and fields, so they cannot throw.)
       Task next = continuation ? completed(unit) : bodyFinished(unit);
-      release(run, next);
+      try {
+        release(run, next);
+      } catch (Throwable t) {
+        run.fail(t);
+      }
     }
 ```
 
@@ -135,19 +145,32 @@ A **unit** is one scheduled piece of work: a task body, or a task's continuation
           deque.push(next);
         }
       } else {
-        if (next != null) {
-          // Count the continuation before it is visible, so a thief cannot finish it uncounted.
-          run.detector.beforeVisible();
-          deque.push(next);
-          hook.at("pool.finish.between");
+        try {
+          if (next != null) {
+            // Count the continuation before it is visible, so a thief cannot finish it uncounted.
+            run.detector.beforeVisible();
+            try {
+              hook.at("pool.finish.beforePush");
+              deque.push(next);
+            } catch (Throwable t) {
+              // Not scheduled: take the count back (this unit still holds the run above zero).
+              run.detector.afterFinished();
+              throw t;
+            }
+            hook.at("pool.finish.between");
+          }
+        } catch (Throwable t) {
+          // Record the failure BEFORE the release below can bring the count to zero, ...
+          run.fail(t);
+        } finally {
+          // Only now release the finished unit, even if scheduling threw: ...
+          run.detector.afterFinished();
         }
-        // Only now release the finished unit: ...
-        run.detector.afterFinished();
       }
     }
 ```
 
-**The worker loop and stealing.** Pop the own newest task; if there is none, take a root from the inbox or make one pass over the other workers, starting at a random one, and steal. A steal that returns `Aborted` lost a race, so work exists and the worker does not back off; `Empty` everywhere means it backs off.
+**The worker loop and stealing.** Pop the own newest task; if there is none, take a root from the inbox or make one pass over the other workers, starting at a random one, and steal. A steal that returns `Aborted` lost a race, so work exists and the worker does not back off; `Empty` everywhere means it backs off, and after `IDLE_ROUNDS_BEFORE_SLEEP` (1,000) fruitless rounds in a row it sleeps 1 ms at a time until it finds work again (a worker that sleeps notices new work up to about a millisecond late).
 
 ```java
         switch (victim.deque.steal()) {
@@ -157,14 +180,14 @@ A **unit** is one scheduled piece of work: a task body, or a task's continuation
           }
           // Someone else took the item we aimed at: ...
           case Steal.Aborted<Task> aborted -> {
-            stealsAborted++;
+            stealsAborted.incrementAndGet();
             sawAbort = true;
           }
           case Steal.Empty<Task> empty -> {}
         }
 ```
 
-**Waiting.** `invoke` counts the root, puts it in the inbox and polls `detector.isDone()` (spinning with backoff first, then 1 ms sleeps). The caller never helps run tasks, so it is not one of the workers.
+**Waiting.** `invoke` first turns the timeout into a deadline (saturated at about 146 years, so a huge `Duration` cannot overflow or throw after the run started), claims the task with one CAS (two threads invoking the same root: exactly one wins, the other gets `IllegalStateException`), counts the root, puts it in the inbox and polls `detector.isDone()` (spinning with backoff first, then 1 ms sleeps). The caller never helps run tasks, so it is not one of the workers.
 
 ## 6. Picture it
 
@@ -212,7 +235,7 @@ With the wrong order, B releases C2 first and D reaches 0 while K is not yet cou
 
 **The deque never overflows at a release.** `release` pushes the continuation without a fallback. A unit came from a pop (one slot freed), a steal or the inbox (the deque was empty then); if it forked children, its continuation exists only after all of them finished, and thieves take the oldest item first, so by then the deque is empty. A `fork` can overflow, because it runs while the body is still holding children in the deque; that is the `maxQueuedPerWorker` limit, and it fails the run cleanly (the counts are taken back).
 
-**Failures.** The first failure of a run is kept; later bodies and continuations are skipped, but their accounting still runs. So an exception reaches the caller as a `CompletionException` and cannot leave the count above zero. A timeout or an interrupt cancels the run in the same way. A body already running cannot be stopped.
+**Failures.** After each unit the worker clears its interrupt flag (a body that catches `InterruptedException` and restores the flag would otherwise make the idle sleep fail at once, a busy loop, and break the next run's sleeps), and an error inside the accounting itself (for example in a push) is recorded as the run's failure, with the counts taken back, so the worker survives and a failed run cannot poison the next one. The first failure of a run is kept; later bodies and continuations are skipped, but their accounting still runs. So an exception reaches the caller as a `CompletionException` and cannot leave the count above zero. A timeout or an interrupt cancels the run in the same way. A body already running cannot be stopped.
 
 ## 8. Run it
 
@@ -259,6 +282,8 @@ What to notice:
 - "Tasks run" counts units: bodies and continuations. The totals (382 and 530) are the same on every run; how they are spread over the workers, and the stolen and lost-steal numbers, differ per run. Stolen units are a small part of the total: most tasks are run by the worker that forked them. A "lost steal" is a steal that lost the CAS race for the same item (the `Aborted` result of example 19).
 - The demo prints no timings: it does not measure a speed-up, and none is claimed.
 - Scenario 4 is forced with the pause point `pool.finish.between` on a one-worker pool, so it prints the same every run. The worker is frozen at the moment the last child has brought the parent's count to zero and the continuation is being scheduled. With the right order the count there is 2 (the finished child and the new continuation) and `invoke` cannot return. With the wrong order it is 0, and `invoke` returns while the continuation has not run.
+
+**What an idle pool costs.** After 1,000 fruitless rounds a worker sleeps 1 ms at a time instead of backing off in microseconds. Measured on an 8-CPU Linux machine (JDK thread CPU time, a 5 s window after 2 s of idleness, two runs): 1 worker 4%, 4 workers 9%, 8 workers 12 to 13% of one core. With backoff only, the same pools used 62% (4 workers) and 124% (8 workers). The number depends on the machine and the JVM, it is not zero, and a sleeping worker notices new work up to about 1 ms late. The JDK's `ForkJoinPool` parks idle workers and uses almost nothing.
 
 ## 9. Common mistakes
 

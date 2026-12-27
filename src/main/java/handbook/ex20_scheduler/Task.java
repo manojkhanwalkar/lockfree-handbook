@@ -1,6 +1,7 @@
 package handbook.ex20_scheduler;
 
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 /**
  * A unit of work for {@link StealingPool}. Subclass it and override {@link #compute}; optionally
@@ -44,7 +45,13 @@ public abstract class Task {
   // Set once, before the task becomes visible to another thread (fork or invoke), then read-only,
   // so plain fields are safe: the deque push that publishes the task orders them.
   Task parent;
-  StealingPool.Run run;
+
+  // Claimed with a CAS (see claim), so two threads that use the same task at once cannot both win.
+  // Volatile because the claim is the one write that other threads may race with.
+  volatile StealingPool.Run run;
+
+  private static final AtomicReferenceFieldUpdater<Task, StealingPool.Run> RUN =
+      AtomicReferenceFieldUpdater.newUpdater(Task.class, StealingPool.Run.class, "run");
 
   // Unfinished parts: 1 for the body itself, plus 1 per forked child. Whoever brings it to zero
   // finishes the task. Incremented only by the task's own body before the child is visible.
@@ -56,6 +63,13 @@ public abstract class Task {
 
   // Written only by the thread that brought pending to zero, before the continuation is pushed.
   Phase phase = Phase.BODY;
+
+  /**
+   * Attaches the task to {@code r} if it was never used; exactly one of any racing callers wins.
+   */
+  final boolean claim(StealingPool.Run r) {
+    return RUN.compareAndSet(this, null, r);
+  }
 
   /**
    * The task's main work. Fork children here and return; do not wait for them.

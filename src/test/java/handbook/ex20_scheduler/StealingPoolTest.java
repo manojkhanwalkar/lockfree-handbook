@@ -213,7 +213,12 @@ class StealingPoolTest {
   private static Throwable failureOf(StealingPool pool, Task root) {
     return assertTimeoutPreemptively(
         LIMIT,
-        () -> assertThrows(CompletionException.class, () -> pool.invoke(root, SHORT)).getCause());
+        () ->
+            assertThrows(
+                    CompletionException.class,
+                    () -> pool.invoke(root, SHORT),
+                    "run must fail with CompletionException, not time out")
+                .getCause());
   }
 
   @Test
@@ -337,6 +342,250 @@ class StealingPoolTest {
     }
   }
 
+  @Test
+  void firstFailureWins() throws Exception {
+    // Two bodies run at the same time on the two workers. A throws as soon as both are running;
+    // B waits until the run has A's failure recorded, and only then throws its own.
+    try (var pool = new StealingPool(2)) {
+      var started = new CountDownLatch(2);
+      var root = new AtomicReference<Task>();
+      Task a =
+          leaf(() -> {
+            awaitLatch(started);
+            throw new IllegalStateException("first");
+          });
+      Task b =
+          leaf(() -> {
+            awaitLatch(started);
+            while (root.get().run.failure.get() == null) {
+              Thread.onSpinWait();
+            }
+            throw new IllegalStateException("second");
+          });
+      root.set(
+          new Task() {
+            @Override
+            protected void compute(Forker forker) {
+              forker.fork(a);
+              forker.fork(b);
+            }
+          });
+      Throwable cause = failureOf(pool, root.get());
+      assertEquals("first", cause.getMessage(), "a later failure must not replace the first");
+    }
+  }
+
+  private static void awaitLatch(CountDownLatch started) {
+    started.countDown();
+    try {
+      assertTrue(started.await(10, TimeUnit.SECONDS), "both bodies must run at the same time");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
+  }
+
+  @Test
+  void bodyThatRestoresTheInterruptFlagDoesNotLeakItToTheWorker() throws Exception {
+    try (var pool = new StealingPool(1)) {
+      invokeOrFail(pool, leaf(() -> Thread.currentThread().interrupt()));
+      var flagSeen = new AtomicBoolean(true);
+      var sleepFailure = new AtomicReference<Throwable>();
+      // The same single worker runs this one: it must start with a clear flag, and its sleep must
+      // work (a leaked flag makes it fail at once with "sleep interrupted").
+      Task next =
+          new Task() {
+            @Override
+            protected void compute(Forker forker) throws Exception {
+              flagSeen.set(Thread.currentThread().isInterrupted());
+              try {
+                Thread.sleep(5);
+              } catch (InterruptedException e) {
+                sleepFailure.set(e);
+                throw e;
+              }
+            }
+          };
+      invokeOrFail(pool, next);
+      assertFalse(flagSeen.get(), "the previous body's interrupt flag leaked into the worker");
+      assertEquals(null, sleepFailure.get());
+    }
+  }
+
+  @Test
+  void failingBodyThatRestoresTheInterruptFlagDoesNotLeakItEither() throws Exception {
+    try (var pool = new StealingPool(1)) {
+      failureOf(
+          pool,
+          leaf(() -> {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("after interrupt");
+          }));
+      var flagSeen = new AtomicBoolean(true);
+      invokeOrFail(pool, leaf(() -> flagSeen.set(Thread.currentThread().isInterrupted())));
+      assertFalse(flagSeen.get());
+    }
+  }
+
+  // ---------- accounting survives an Error ----------
+
+  /** A hook that throws one Error the first time {@code point} is reached. */
+  private static Hook failOnce(String point) {
+    var thrown = new AtomicBoolean();
+    return reached -> {
+      if (reached.equals(point) && thrown.compareAndSet(false, true)) {
+        throw new AssertionError("injected at " + point);
+      }
+    };
+  }
+
+  @Test
+  void errorInsideForkTakesTheCountsBack() throws Exception {
+    // The deque starts with 32 slots; the 33rd push grows it and the hook throws there, after the
+    // child was counted and before it is visible.
+    try (var pool = new StealingPool(1, 64, failOnce("deque.push.afterGrow"), false, 4)) {
+      Task root =
+          new Task() {
+            @Override
+            protected void compute(Forker forker) {
+              for (int i = 0; i < 40; i++) {
+                forker.fork(leaf(() -> {}));
+              }
+            }
+          };
+      Throwable cause = failureOf(pool, root);
+      assertInstanceOf(AssertionError.class, cause);
+      assertEquals(0, root.run.detector.outstanding(), "the failed fork must not leak a count");
+      invokeOrFail(pool, leaf(() -> {}));
+    }
+  }
+
+  @Test
+  void errorWhilePushingTheContinuationTakesItsCountBack() throws Exception {
+    try (var pool = new StealingPool(1, 64, failOnce("pool.finish.beforePush"), false, 4)) {
+      Task root = parentOf(2, () -> {}, () -> {});
+      Throwable cause = failureOf(pool, root);
+      assertInstanceOf(AssertionError.class, cause);
+      assertEquals(0, root.run.detector.outstanding(), "the continuation's count must come back");
+      invokeOrFail(pool, parentOf(2, () -> {}, () -> {}));
+    }
+  }
+
+  @Test
+  void errorWhileSchedulingTheContinuationFailsTheRunAndKeepsTheWorkerAlive() throws Exception {
+    try (var pool = new StealingPool(1, 64, failOnce("pool.finish.between"), false, 4)) {
+      Task root = parentOf(2, () -> {}, () -> {});
+      Throwable cause = failureOf(pool, root);
+      assertInstanceOf(AssertionError.class, cause);
+      assertEquals(0, root.run.detector.outstanding());
+      var ran = new AtomicInteger();
+      invokeOrFail(pool, parentOf(3, ran::incrementAndGet, ran::incrementAndGet));
+      assertEquals(4, ran.get(), "the only worker must have survived the Error");
+    }
+  }
+
+  // ---------- one task, one use, even when callers race ----------
+
+  @Test
+  void twoThreadsInvokingTheSameRootRaceForItAndExactlyOneWins() throws Exception {
+    var gate = new StallTest.Gate("pool.invoke.beforeClaim", 1);
+    try (var pool = new StealingPool(2, 64, gate, false, 8)) {
+      var ran = new AtomicInteger();
+      Task root = leaf(ran::incrementAndGet);
+      var loser = new AtomicReference<Throwable>();
+      // Thread A stops just before it claims the root; the main thread then uses it in full.
+      Thread a =
+          new Thread(
+              () -> {
+                try {
+                  pool.invoke(root, SHORT);
+                } catch (Throwable t) {
+                  loser.set(t);
+                }
+              },
+              "invoker-a");
+      a.setDaemon(true);
+      a.start();
+      try {
+        assertTrue(gate.awaitFrozen(SHORT));
+        invokeOrFail(pool, root);
+      } finally {
+        gate.release();
+      }
+      a.join(SHORT.toMillis());
+      assertFalse(a.isAlive());
+      assertInstanceOf(IllegalStateException.class, loser.get(), "the second user must be refused");
+      assertEquals(1, ran.get(), "the root must run exactly once");
+      assertEquals(0, root.run.detector.outstanding());
+      // Both workers are still alive and the inbox slot was given back.
+      invokeOrFail(pool, parentOf(4, ran::incrementAndGet, ran::incrementAndGet));
+      assertEquals(6, ran.get());
+    }
+  }
+
+  @Test
+  void hugeTimeoutIsSaturatedBeforeAnythingIsEnqueued() throws Exception {
+    try (var pool = new StealingPool(1)) {
+      var ran = new AtomicInteger();
+      assertTimeoutPreemptively(
+          LIMIT, () -> pool.invoke(leaf(ran::incrementAndGet), Duration.ofSeconds(Long.MAX_VALUE)));
+      assertEquals(1, ran.get());
+      // A huge negative timeout means "already expired": the unfinished run times out and is
+      // cancelled.
+      var gate = new StallTest.Gate("blocked", 1);
+      Task stuck = blockedAt(gate);
+      try {
+        assertTimeoutPreemptively(
+            LIMIT,
+            () ->
+                assertThrows(
+                    TimeoutException.class,
+                    () -> pool.invoke(stuck, Duration.ofSeconds(Long.MIN_VALUE))));
+      } finally {
+        gate.release();
+      }
+      assertTimeoutPreemptively(LIMIT, () -> awaitZero(stuck));
+    }
+  }
+
+  // ---------- idle workers ----------
+
+  @Test
+  void idleWorkersSleepAfterSustainedIdlenessAndStillTakeWork() throws Exception {
+    try (var pool = new StealingPool(2)) {
+      // Both workers have nothing to do; they must reach the 1 ms sleeping phase, not spin for
+      // ever.
+      assertTimeoutPreemptively(
+          LIMIT,
+          () -> {
+            while (pool.idleSleeps() < 4) {
+              Thread.onSpinWait();
+            }
+          });
+      // A stray interrupt wakes a sleeping worker; it must carry on (and not die or spin).
+      long before = pool.idleSleeps();
+      for (Thread t : Thread.getAllStackTraces().keySet()) {
+        if (t.getName().startsWith("steal-worker-")) {
+          t.interrupt();
+        }
+      }
+      assertTimeoutPreemptively(
+          LIMIT,
+          () -> {
+            while (pool.idleSleeps() < before + 20) {
+              Thread.onSpinWait();
+            }
+          });
+      long alive =
+          Thread.getAllStackTraces().keySet().stream()
+              .filter(t -> t.getName().startsWith("steal-worker-") && t.isAlive())
+              .count();
+      assertEquals(2, alive, "an interrupted idle worker must not die");
+      long solutions = assertTimeoutPreemptively(LIMIT, () -> Workloads.queens(pool, 8, SHORT));
+      assertEquals(92, solutions, "sleeping workers must wake up and do the work");
+    }
+  }
+
   // ---------- misuse of the API ----------
 
   @Test
@@ -424,7 +673,14 @@ class StealingPoolTest {
             }
           };
       try {
-        assertThrows(TimeoutException.class, () -> pool.invoke(root, Duration.ofMillis(600)));
+        // 2 s, so a loaded machine still starts the root's body before the deadline.
+        assertTimeoutPreemptively(
+            LIMIT,
+            () ->
+                assertThrows(
+                    TimeoutException.class,
+                    () -> pool.invoke(root, Duration.ofSeconds(2)),
+                    "the run must time out"));
         assertTrue(gate.awaitFrozen(SHORT));
       } finally {
         gate.release();
@@ -459,8 +715,8 @@ class StealingPoolTest {
 
   @Test
   void callerInterruptedWhileSleepingStopsWaiting() throws Exception {
-    // A run that never finishes until released. After 400 ms the caller is certainly past its
-    // spinning phase (2,000 polls of at most about 50 microseconds) and is sleeping in 1 ms steps.
+    // A run that never finishes until released. The pool counts the caller's 1 ms sleeps, so the
+    // test waits until the caller is really in its sleeping phase, and then until it is asleep.
     try (var pool = new StealingPool(1)) {
       var gate = new StallTest.Gate("blocked", 1);
       Task root = blockedAt(gate);
@@ -468,10 +724,13 @@ class StealingPoolTest {
       Thread caller = daemonCaller(pool, root, failure);
       try {
         assertTrue(gate.awaitFrozen(SHORT));
-        long until = System.nanoTime() + Duration.ofMillis(400).toNanos();
-        while (System.nanoTime() - until < 0) {
-          Thread.onSpinWait();
-        }
+        assertTimeoutPreemptively(
+            SHORT,
+            () -> {
+              while (pool.callerSleeps() < 1 || caller.getState() != Thread.State.TIMED_WAITING) {
+                Thread.onSpinWait();
+              }
+            });
         caller.interrupt();
         caller.join(SHORT.toMillis());
         assertFalse(caller.isAlive(), "the interrupted caller must stop waiting");
@@ -550,8 +809,14 @@ class StealingPoolTest {
       firstCaller.start();
       try {
         assertTrue(gate.awaitFrozen(SHORT));
-        assertThrows(TimeoutException.class, () -> pool.invoke(queued1, Duration.ofMillis(5)));
-        assertThrows(TimeoutException.class, () -> pool.invoke(queued2, Duration.ofMillis(5)));
+        assertTimeoutPreemptively(
+            LIMIT,
+            () -> {
+              assertThrows(
+                  TimeoutException.class, () -> pool.invoke(queued1, Duration.ofMillis(5)));
+              assertThrows(
+                  TimeoutException.class, () -> pool.invoke(queued2, Duration.ofMillis(5)));
+            });
         assertThrows(IllegalStateException.class, () -> pool.invoke(leaf(() -> {}), SHORT));
       } finally {
         gate.release();

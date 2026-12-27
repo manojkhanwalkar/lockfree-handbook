@@ -169,7 +169,8 @@ public final class RunAll {
   /**
    * Starts {@code java -cp <this classpath> mainClass} with the handbook properties. The child
    * never outlives this call: it is killed on a timeout, and also when the wait is interrupted or
-   * fails. Its output is read by a thread that keeps only the last {@value #CAPTURE_BYTES} bytes.
+   * fails. Only the child is killed: a process the child itself started is not (no demo starts
+   * one). Its output is read by a thread that keeps only the last {@value #CAPTURE_BYTES} bytes.
    */
   static Result launchChild(String mainClass, Duration timeout)
       throws IOException, InterruptedException {

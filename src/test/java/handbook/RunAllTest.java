@@ -252,9 +252,8 @@ class RunAllTest {
   }
 
   @Test
-  void interruptedWaitKillsTheChildAndKeepsTheInterrupt() throws Exception {
+  void interruptedWaitKillsTheChildAndThrowsInterruptedException() throws Exception {
     Throwable[] thrown = new Throwable[1];
-    boolean[] flag = new boolean[1];
     Thread runner =
         new Thread(() -> {
           try {
@@ -262,7 +261,6 @@ class RunAllTest {
           } catch (Throwable t) {
             thrown[0] = t;
           }
-          flag[0] = Thread.currentThread().isInterrupted();
         });
     runner.setDaemon(true);
     runner.start();

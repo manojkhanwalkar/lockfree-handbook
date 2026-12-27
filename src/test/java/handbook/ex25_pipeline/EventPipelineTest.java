@@ -23,12 +23,14 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -324,7 +326,9 @@ class EventPipelineTest {
   }
 
   @Test
-  void fullRingBlocksItsProducerAndFrozenWorkerStallsOnlyItsOwnRings() {
+  void fullRingBlocksItsProducerAndFrozenWorkerLeavesSplitProducersRunning() {
+    // The two producers are split on purpose: producer 1 sends only to worker 0 and producer 0 only
+    // to worker 1, so worker 1 keeps going. Under the hash routing the other test shows the stall.
     assertTimeoutPreemptively(
         LIMIT,
         () -> {
@@ -335,7 +339,10 @@ class EventPipelineTest {
           Hook hook =
               point -> {
                 gate.at(point);
-                if (point.equals("producer.ringFull")) {
+                // Only the stuck producer counts: the feeder may also meet a full ring on worker 1,
+                // before the stuck producer has even tried its refused trySubmit.
+                if (point.equals("producer.ringFull")
+                    && Thread.currentThread().getName().equals("stuck-producer")) {
                   ringFull.countDown();
                 } else if (point.equals("worker.afterProcess.1")) {
                   otherDone.countDown();
@@ -607,6 +614,232 @@ class EventPipelineTest {
         });
   }
 
+  @Test
+  void workerFailureReleasesItsProducersAndSurfacesWhileOtherWorkersRun() {
+    assertTimeoutPreemptively(
+        LIMIT,
+        () -> {
+          Hook hook =
+              point -> {
+                if (point.equals("worker.beforeProcess.0")) {
+                  throw new IllegalArgumentException("worker 0 died");
+                }
+              };
+          var pipeline = new EventPipeline(1, 2, 1, 2, 1, Shutdown.DONE_THEN_EMPTY, hook, null, 0);
+          var outcome = new AtomicReference<Object>("still running");
+          Thread producer =
+              new Thread(
+                  () -> {
+                    try {
+                      for (long id = 0; id < 100; id++) {
+                        pipeline.submit(0, event(id));
+                      }
+                      outcome.set("finished");
+                    } catch (Throwable t) {
+                      outcome.set(t);
+                    }
+                  },
+                  "failing-producer");
+          producer.setDaemon(true);
+          try {
+            pipeline.start();
+            producer.start();
+            // Worker 1 never exits (producer 0 never finishes), so awaitDrained cannot return
+            // true; it must throw as soon as it sees worker 0's failure, not wait out the timeout.
+            var thrown =
+                assertThrows(
+                    IllegalStateException.class,
+                    () -> pipeline.awaitDrained(Duration.ofSeconds(10)),
+                    "awaitDrained should throw, not return false, while another worker runs");
+            assertEquals("worker 0 died", thrown.getCause().getMessage());
+            producer.join(10_000);
+            assertFalse(producer.isAlive(), "the producer is still blocked on the dead worker");
+            var seen = assertInstanceOf(IllegalStateException.class, outcome.get());
+            assertEquals("worker 0 died", seen.getCause().getMessage());
+          } finally {
+            pipeline.close();
+          }
+        });
+  }
+
+  @Test
+  void duplicatesRoutedToDifferentWorkersAreCountedOnce() {
+    assertTimeoutPreemptively(
+        LIMIT,
+        () -> {
+          // Producer p sends everything to worker p: the same ids reach both workers, so the two
+          // workers race on every id and only the shared set decides which one counts it.
+          var pipeline =
+              new EventPipeline(
+                  2,
+                  2,
+                  1,
+                  64,
+                  1,
+                  Shutdown.DONE_THEN_EMPTY,
+                  Hook.NONE,
+                  null,
+                  0,
+                  (producer, e) -> producer);
+          try {
+            List<Event> events = new ArrayList<>();
+            for (long id = 0; id < 20_000; id++) {
+              events.add(event(id));
+            }
+            feed(pipeline, 2, events.stream().flatMap(e -> Stream.of(e, e)).toList());
+            drained(pipeline);
+            assertEquals(20_000, pipeline.accepted(), "an id was counted by both workers");
+            assertEquals(
+                20_000,
+                pipeline.progress().perWorker().stream().mapToLong(Long::longValue).sum(),
+                "the workers' published counts disagree with the distinct ids");
+          } finally {
+            pipeline.close();
+          }
+        });
+  }
+
+  @Test
+  void submitAndTrySubmitAfterCloseThrowInsteadOfDroppingTheEvent() {
+    assertTimeoutPreemptively(
+        LIMIT,
+        () -> {
+          var pipeline = new EventPipeline(1, 1, 1);
+          pipeline.start();
+          pipeline.close();
+          assertThrows(IllegalStateException.class, () -> pipeline.submit(0, event(1)));
+          assertThrows(IllegalStateException.class, () -> pipeline.trySubmit(0, event(1)));
+        });
+  }
+
+  @Test
+  void closeDeliversTheFinalLineEvenIfTheSinkClearedTheInterrupt() {
+    assertTimeoutPreemptively(
+        LIMIT,
+        () -> {
+          var lines = new CopyOnWriteArrayList<Progress>();
+          var inSink = new CountDownLatch(1);
+          var letGo = new CountDownLatch(1);
+          Consumer<Progress> sink =
+              p -> {
+                lines.add(p);
+                if (lines.size() == 1) {
+                  inSink.countDown();
+                  try {
+                    letGo.await();
+                  } catch (InterruptedException e) {
+                    // Swallowed on purpose: close()'s interrupt is gone once this returns.
+                  }
+                }
+              };
+          // A 10 s pause: if the reporter sleeps after close(), close() returns before the final
+          // line (it joins for 2 s only).
+          var pipeline =
+              new EventPipeline(1, 1, 1, 4, 1, Shutdown.DONE_THEN_EMPTY, Hook.NONE, sink, 10_000);
+          try {
+            pipeline.start();
+            assertTrue(inSink.await(10, TimeUnit.SECONDS), "the reporter never ran");
+            long start = System.nanoTime();
+            pipeline.close();
+            long millis = (System.nanoTime() - start) / 1_000_000;
+            assertTrue(
+                lines.size() >= 2, "close() returned before the final line, after " + millis);
+            assertTrue(
+                millis < 1_500, "close() waited for the reporter's sleep: " + millis + " ms");
+          } finally {
+            letGo.countDown();
+            pipeline.close();
+          }
+        });
+  }
+
+  @Test
+  void frozenWorkerStallsEveryProducerUnderHashRouting() {
+    assertTimeoutPreemptively(
+        LIMIT,
+        () -> {
+          var gate = new StallTest.Gate("worker.beforeProcess.0", 1);
+          var blocked = new CountDownLatch(2);
+          var counted = new AtomicBoolean[] {new AtomicBoolean(), new AtomicBoolean()};
+          Hook hook =
+              point -> {
+                gate.at(point);
+                if (point.equals("producer.ringFull")) {
+                  String name = Thread.currentThread().getName();
+                  int p = name.equals("hash-producer-0") ? 0 : 1;
+                  if (counted[p].compareAndSet(false, true)) {
+                    blocked.countDown();
+                  }
+                }
+              };
+          var pipeline = new EventPipeline(2, 2, 1, 4, 1, Shutdown.DONE_THEN_EMPTY, hook, null, 0);
+          int perProducer = 5_000;
+          long routedToOne = 0;
+          for (long id = 0; id < 2L * perProducer; id++) {
+            if (pipeline.workerFor(id) == 1) {
+              routedToOne++;
+            }
+          }
+          var finished = new AtomicInteger();
+          var failure = new AtomicReference<Throwable>();
+          Thread[] producers = new Thread[2];
+          for (int i = 0; i < 2; i++) {
+            int me = i;
+            producers[i] =
+                new Thread(
+                    () -> {
+                      try {
+                        for (long k = 0; k < perProducer; k++) {
+                          pipeline.submit(me, event(2 * k + me));
+                        }
+                        pipeline.finish(me);
+                        finished.incrementAndGet();
+                      } catch (Throwable t) {
+                        failure.set(t);
+                      }
+                    },
+                    "hash-producer-" + i);
+            producers[i].setDaemon(true);
+          }
+          try {
+            pipeline.start();
+            producers[0].start();
+            producers[1].start();
+            assertTrue(gate.awaitFrozen(Duration.ofSeconds(10)), "worker 0 never froze");
+            assertTrue(
+                blocked.await(10, TimeUnit.SECONDS),
+                "both producers should end up waiting on worker 0's full ring");
+            // Both producers wait, so nothing more reaches worker 1 once it has emptied its rings.
+            long before = pipeline.progress().perWorker().get(1);
+            long settled;
+            do {
+              settled = before;
+              Thread.sleep(100);
+              before = pipeline.progress().perWorker().get(1);
+            } while (before != settled);
+            Thread.sleep(300);
+            assertEquals(settled, pipeline.progress().perWorker().get(1), "worker 1 moved again");
+            assertTrue(
+                settled < routedToOne,
+                "worker 1 got all " + routedToOne + " of its events although worker 0 was frozen");
+            assertEquals(0, finished.get(), "a producer finished while worker 0 was frozen");
+            assertEquals(null, failure.get(), "a producer failed: " + failure.get());
+          } catch (Throwable t) {
+            pipeline.close();
+            throw t;
+          } finally {
+            gate.release();
+          }
+          producers[0].join(10_000);
+          producers[1].join(10_000);
+          assertEquals(null, failure.get(), "a producer failed: " + failure.get());
+          assertEquals(2, finished.get(), "the producers did not finish after the release");
+          drained(pipeline);
+          assertEquals(2L * perProducer, pipeline.accepted(), "events were lost after the stall");
+          pipeline.close();
+        });
+  }
+
   private static void pipelineWait(EventPipeline pipeline) throws InterruptedException {
     assertTrue(pipeline.awaitDrained(Duration.ofSeconds(10)));
   }
@@ -665,15 +898,10 @@ class EventPipelineTest {
   }
 
   @Test
-  void waiterKeepsTheInterruptFlagAndRestartsAfterReset() {
+  void waiterKeepsTheInterruptFlag() {
     Waiter waiter = new Waiter();
-    for (int i = 0; i < 400; i++) {
-      waiter.await(); // spins, then yields, then a 1 ms sleep
-    }
-    waiter.reset();
     Thread.currentThread().interrupt();
     try {
-      waiter.reset();
       for (int i = 0; i < 400; i++) {
         waiter.await();
       }
@@ -681,6 +909,27 @@ class EventPipelineTest {
     } finally {
       Thread.interrupted();
     }
-    assertNotNull(waiter);
+  }
+
+  @Test
+  void waiterStartsShortAgainAfterReset() {
+    Waiter waiter = new Waiter();
+    for (int i = 0; i < 400; i++) {
+      waiter.await(); // spins, then yields, then 1 ms sleeps
+    }
+    long sleeping = nanosOf(waiter, 30); // still in the sleep phase: at least 30 ms
+    waiter.reset();
+    long afterReset = nanosOf(waiter, 30); // back in the spin phase
+    assertTrue(
+        afterReset < sleeping,
+        "reset() did not restart the short waits: " + afterReset + " ns vs " + sleeping + " ns");
+  }
+
+  private static long nanosOf(Waiter waiter, int calls) {
+    long start = System.nanoTime();
+    for (int i = 0; i < calls; i++) {
+      waiter.await();
+    }
+    return System.nanoTime() - start;
   }
 }

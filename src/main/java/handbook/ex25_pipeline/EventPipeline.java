@@ -27,7 +27,9 @@ import java.util.function.Consumer;
  * <p>Every producer has one {@link SpscRing} per worker, so each ring has exactly one producer
  * thread and one consumer thread (the rings run in {@code checkOwners} mode and throw if that is
  * broken). An event goes to the worker chosen by a hash of its id. The dedup set is shared by all
- * workers anyway, so correctness does not depend on that routing; it only spreads the load.
+ * workers, so correctness does not depend on that routing; it only spreads the load. With the hash
+ * routing every copy of an id reaches the same worker, so a test that wants two workers to race on
+ * one id uses the package-private routing hook (see the constructor's {@code routing} parameter).
  *
  * <p><b>Progress, stage by stage.</b>
  *
@@ -41,8 +43,11 @@ import java.util.function.Consumer;
  * </ul>
  *
  * <p><b>The whole pipeline is not lock-free.</b> A worker frozen mid-event stalls the rings it
- * reads: their producers fill them and then wait, while the other workers carry on. Stage-level
- * guarantees do not add up to a pipeline-level one, because the stages wait on each other.
+ * reads: their producers fill them and then wait. A producer that waits on the frozen worker's ring
+ * cannot feed the other workers, so with the hash routing every producer soon waits there and the
+ * other workers run dry. Only producers that send nothing to the frozen worker keep the others
+ * busy. Stage-level guarantees do not add up to a pipeline-level one, because the stages wait on
+ * each other.
  *
  * <p><b>Shutdown.</b> A producer calls {@link #finish} after its last submit, which sets a volatile
  * {@code done} flag. A worker may exit only after it reads every {@code done} flag as true and
@@ -78,6 +83,13 @@ public final class EventPipeline {
     EMPTY_THEN_DONE
   }
 
+  /** Picks the worker that handles an event; package-private so tests can override the hash. */
+  @FunctionalInterface
+  interface Routing {
+    /** Returns the worker for this producer's event, from 0 to {@code workers - 1}. */
+    int worker(int producer, Event event);
+  }
+
   /** How often a worker publishes its count when the caller does not say. */
   public static final int DEFAULT_PUBLISH_EVERY = 1_000;
 
@@ -91,6 +103,7 @@ public final class EventPipeline {
   private final Hook hook;
   private final Consumer<Progress> sink;
   private final long reportMillis;
+  private final Routing routing;
 
   // rings[p][w]: written by producer p's thread only, read by worker w's thread only. The SpscRing
   // is built with owner checks, so a caller that breaks that rule gets an exception, not
@@ -157,7 +170,6 @@ public final class EventPipeline {
    * @throws IllegalArgumentException if a count is below its minimum or the capacity is not a power
    *     of two
    */
-  @SuppressWarnings("unchecked") // generic array creation for the ring grid
   public EventPipeline(
       int producers,
       int workers,
@@ -168,6 +180,37 @@ public final class EventPipeline {
       Hook hook,
       Consumer<Progress> sink,
       long reportMillis) {
+    this(
+        producers,
+        workers,
+        types,
+        ringCapacity,
+        publishEvery,
+        shutdown,
+        hook,
+        sink,
+        reportMillis,
+        null);
+  }
+
+  /**
+   * As the public constructor, with a routing function for tests.
+   *
+   * @param routing picks the worker for a producer's event; {@code null} means the hash of the id
+   *     ({@link #workerFor}). A test uses it to send copies of one id to different workers
+   */
+  @SuppressWarnings("unchecked") // generic array creation for the ring grid
+  EventPipeline(
+      int producers,
+      int workers,
+      int types,
+      int ringCapacity,
+      int publishEvery,
+      Shutdown shutdown,
+      Hook hook,
+      Consumer<Progress> sink,
+      long reportMillis,
+      Routing routing) {
     if (producers < 1 || workers < 1 || types < 1 || publishEvery < 1) {
       throw new IllegalArgumentException("producers, workers, types and publishEvery must be >= 1");
     }
@@ -182,6 +225,7 @@ public final class EventPipeline {
     this.hook = Objects.requireNonNull(hook, "hook");
     this.sink = sink;
     this.reportMillis = reportMillis;
+    this.routing = routing != null ? routing : (p, e) -> workerFor(e.id());
     this.rings = new SpscRing[producers][workers];
     for (int p = 0; p < producers; p++) {
       for (int w = 0; w < workers; w++) {
@@ -263,17 +307,21 @@ public final class EventPipeline {
    * @param producer this caller's producer id
    * @param event the event; its type must be below the type count
    * @return {@code true} if queued, {@code false} if the ring was full
-   * @throws IllegalStateException if the producer already finished, or another thread already
-   *     submits for this producer id
+   * @throws IllegalStateException if the pipeline was closed, a pipeline thread failed, the
+   *     producer already finished, or another thread already submitted to the same ring (the owner
+   *     check is per ring, that is per producer id and worker, not per producer id alone)
    */
   public boolean trySubmit(int producer, Event event) {
     Objects.checkIndex(producer, producers);
     Objects.requireNonNull(event, "event");
     Objects.checkIndex(event.type(), types);
+    if (aborted) {
+      throw new IllegalStateException("pipeline closed");
+    }
     if (done[producer].get()) {
       throw new IllegalStateException("producer " + producer + " already finished");
     }
-    return rings[producer][workerFor(event.id())].offer(event);
+    return rings[producer][routing.worker(producer, event)].offer(event);
   }
 
   /**
@@ -286,9 +334,9 @@ public final class EventPipeline {
    *
    * @param producer this caller's producer id
    * @param event the event
-   * @throws IllegalStateException if the pipeline was closed or the caller was interrupted while
-   *     waiting (the event is then not queued and the interrupt flag stays set), or as {@link
-   *     #trySubmit}
+   * @throws IllegalStateException if the pipeline was closed, a pipeline thread (a worker or the
+   *     reporter) failed, or the caller was interrupted while waiting (the event is then not queued
+   *     and the interrupt flag stays set), or as {@link #trySubmit}
    */
   public void submit(int producer, Event event) {
     Waiter waiter = new Waiter();
@@ -298,6 +346,7 @@ public final class EventPipeline {
       if (aborted) {
         throw new IllegalStateException("pipeline closed");
       }
+      throwIfFailed();
       if (Thread.currentThread().isInterrupted()) {
         throw new IllegalStateException("interrupted while waiting for ring space");
       }
@@ -323,8 +372,10 @@ public final class EventPipeline {
    * Returns the workers' latest published counts as of one instant.
    *
    * <p>Progress: wait-free (an {@code AtomicSnapshot} scan). Linearization point: the snapshot's.
-   * Because each worker's published count only grows and the scan is atomic, {@code total} never
-   * goes down from one call to the next.
+   * Because each worker's published count only grows, {@code total} never goes down from one call
+   * to the next; that follows from each slot growing and would hold for a slot-by-slot read too.
+   * What the atomic scan adds is that all the counts are from one instant, which rests on {@code
+   * AtomicSnapshot}'s own contract; no pipeline test can tell the two reads apart.
    *
    * @return the per-worker counts and their sum
    */
@@ -373,8 +424,8 @@ public final class EventPipeline {
    * @param timeout the longest to wait in total
    * @return {@code true} if all workers exited, {@code false} on timeout
    * @throws InterruptedException if interrupted while waiting
-   * @throws IllegalStateException if a worker died with an exception (it is the cause), or the
-   *     pipeline was never started
+   * @throws IllegalStateException if a worker or the reporter died with an exception (it is the
+   *     cause), including while others are still running, or the pipeline was never started
    */
   public boolean awaitDrained(Duration timeout) throws InterruptedException {
     if (!started.get()) {
@@ -386,15 +437,21 @@ public final class EventPipeline {
       if (left > 0) {
         t.join(Duration.ofNanos(left));
       }
+      throwIfFailed();
       if (t.isAlive()) {
         return false;
       }
     }
+    throwIfFailed();
+    return true;
+  }
+
+  /** Rethrows the first failure of a worker or the reporter, if there is one. */
+  private void throwIfFailed() {
     Throwable failed = failure.get();
     if (failed != null) {
       throw new IllegalStateException("a pipeline thread failed", failed);
     }
-    return true;
   }
 
   /**
@@ -543,6 +600,9 @@ public final class EventPipeline {
         sink.accept(progress());
         // The sink may have left the interrupt flag set; clear it so the sleep below waits.
         Thread.interrupted();
+        if (reporterStop) {
+          break; // close() came while the sink ran; its interrupt may be gone, so do not sleep
+        }
         try {
           Thread.sleep(reportMillis);
         } catch (InterruptedException e) {

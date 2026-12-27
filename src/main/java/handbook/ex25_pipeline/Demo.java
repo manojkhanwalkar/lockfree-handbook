@@ -13,8 +13,9 @@ import java.util.function.IntConsumer;
 /**
  * Three scenarios. 1: the shutdown pitfall, with the wrong order of "empty" and "done" losing the
  * last event on a fixed schedule and the right order keeping it. 2: a frozen worker stalls its own
- * ring while the other worker carries on. 3: the pipeline run, with 4 producers, 2 workers and 1
- * million events of which one in ten is a duplicate; the totals must equal a sequential run.
+ * ring while a producer that sends only to the other worker carries on. 3: the pipeline run, with 4
+ * producers, 2 workers and 1 million events of which one in ten is a duplicate; the totals must
+ * equal a sequential run.
  */
 public final class Demo {
   private static final Duration LIMIT = Duration.ofSeconds(30);
@@ -113,9 +114,15 @@ public final class Demo {
     check(right == 1, "the right order must keep the event");
   }
 
-  /** Scenario 2: worker 0 freezes mid-event; worker 1's events all go through. */
+  /**
+   * Scenario 2: worker 0 freezes mid-event; worker 1's events all go through because the producer
+   * sends it only events that worker 1 handles. With the hash routing for every event it would soon
+   * wait on worker 0's full ring too.
+   */
   private static void frozenWorker() throws InterruptedException {
-    System.out.println("== Scenario 2: a frozen worker stalls only its own rings ==");
+    System.out.println(
+        "== Scenario 2: a frozen worker stalls its rings; a producer that avoids them carries on"
+            + " ==");
     var gate = new StallTest.Gate("worker.beforeProcess.0", 1);
     var pipeline = new EventPipeline(1, 2, 1, 4, 1, Shutdown.DONE_THEN_EMPTY, gate, null, 0);
     try {
@@ -141,9 +148,18 @@ public final class Demo {
       check(!accepted, "a full ring must refuse the event");
       long other = 0;
       long sentToOne = 0;
+      // Producer 0 sends worker 1 only events it handles, so it never waits on worker 0's ring.
+      // trySubmit with a deadline, so a stalled pipeline fails a check instead of hanging the demo.
+      long sendUntil = System.nanoTime() + LIMIT.toNanos();
+      Waiter waiter = new Waiter();
       while (sentToOne < 1_000) {
         if (pipeline.workerFor(other + 1_000_000) == 1) {
-          pipeline.submit(0, new Event(other + 1_000_000, 0));
+          Event e = new Event(other + 1_000_000, 0);
+          while (!pipeline.trySubmit(0, e)) {
+            check(System.nanoTime() < sendUntil, "worker 1's ring stayed full: it is stalled too");
+            waiter.await();
+          }
+          waiter.reset();
           sentToOne++;
         }
         other++;

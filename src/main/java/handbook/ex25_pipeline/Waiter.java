@@ -11,9 +11,8 @@ final class Waiter {
   private int misses;
 
   /** Waits a little; each call in a row waits longer, up to a 1 ms sleep. */
-  // Thread.yield is flagged as relying on the scheduler; that is exactly the point here: on one
-  // core
-  // the only way for the waiter to let its peer run is to hand the CPU over.
+  // Error Prone flags Thread.yield as relying on the scheduler. That is the point here: on one
+  // core, handing the CPU over is the only way for the waiter to let its peer run.
   @SuppressWarnings("ThreadPriorityCheck")
   void await() {
     misses++;

@@ -190,6 +190,57 @@ class EpochStackTest {
     assertEquals(1, out.recycledAfter(), "the node is recycled once the reader unpinned");
   }
 
+  // ---- ABA through the per-thread free lists ----
+
+  /**
+   * A popper reads the top node A and the node B under it, then freezes before its CAS. Others pop
+   * both and churn with batch 1 and a tiny cap, so nodes are retired and recycled as fast as the
+   * domain allows. A is retired while the popper is pinned, so it can never be recycled and never
+   * be on top again; the popper's CAS must fail, and it must return the value now on top.
+   */
+  @Test
+  void nodeHeldByFrozenPopperNeverReturnsToTheTop() {
+    assertTimeoutPreemptively(
+        LIMIT,
+        (Executable)
+            () -> {
+              var gate = new StallTest.Gate("stack.beforePopCas", 1);
+              var stack = new EpochStack(3, 1, 4, gate);
+              stack.push(1, 1);
+              stack.push(1, 2); // A (value 2) on top of B (value 1)
+              var result = new AtomicReference<Long>();
+              var failure = new AtomicReference<Throwable>();
+              Thread popper = Schedule.daemon("popper", () -> result.set(stack.pop(0)), failure);
+              popper.start();
+              try {
+                assertTrue(Schedule.awaitFrozen(gate), "the popper never reached its CAS");
+                EpochStack.Node a = stack.topNode();
+                assertEquals(2L, stack.pop(1));
+                assertEquals(1L, stack.pop(1));
+                for (int i = 0; i < 2_000; i++) {
+                  stack.push(1, 100 + i);
+                  assertFalse(stack.topNode() == a, "A came back to the top (round " + i + ")");
+                  stack.push(2, 10_000 + i);
+                  assertFalse(stack.topNode() == a, "A came back to the top (round " + i + ")");
+                  stack.pop(2);
+                  stack.pop(1);
+                  stack.domain().tryAdvance(1);
+                  stack.domain().collect(1);
+                  stack.domain().collect(2);
+                }
+                stack.push(1, 7);
+                stack.push(1, 8);
+              } finally {
+                gate.release();
+              }
+              Schedule.join(popper, "popper");
+              assertNull(failure.get());
+              assertEquals(8L, result.get(), "the stale CAS must fail and the popper retry");
+              assertEquals(7L, stack.pop(1));
+              assertNull(stack.pop(1));
+            });
+  }
+
   // ---- a reader frozen while pinned ----
 
   /** Starts {@code peek(0)} on a daemon thread and waits until it is frozen while pinned. */
@@ -199,6 +250,7 @@ class EpochStackTest {
     Thread reader = Schedule.daemon("reader", () -> stack.peek(0), failure);
     reader.start();
     if (!Schedule.awaitFrozen(gate)) {
+      gate.release(); // nobody else will: the callers' try blocks start after this returns
       throw new AssertionError("the reader never froze while pinned");
     }
     return reader;

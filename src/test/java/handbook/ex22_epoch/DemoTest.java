@@ -40,4 +40,21 @@ class DemoTest {
     Demo.finish(false, status::set);
     assertEquals(1, status.get());
   }
+
+  @Test
+  void oneConfiguredThreadStillRunsTheScenarios() {
+    String old = System.getProperty("handbook.threads");
+    System.setProperty("handbook.threads", "1");
+    try {
+      assertEquals(2, Demo.demoThreads());
+      assertTrue(assertTimeoutPreemptively(LIMIT, () -> Demo.guarded(Demo::frozenReader)));
+      assertTrue(assertTimeoutPreemptively(LIMIT, () -> Demo.guarded(Demo::randomLoad)));
+    } finally {
+      if (old == null) {
+        System.clearProperty("handbook.threads");
+      } else {
+        System.setProperty("handbook.threads", old);
+      }
+    }
+  }
 }

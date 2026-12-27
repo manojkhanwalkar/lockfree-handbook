@@ -83,9 +83,14 @@ public final class Demo {
     System.out.println("OK");
   }
 
+  /** At least two ids: one frozen reader and one worker, however few threads were asked for. */
+  static int demoThreads() {
+    return Math.max(Config.threads(), 2);
+  }
+
   /** Scenario 3: a reader frozen while pinned; nothing is recycled until it resumes. */
-  private static void frozenReader() {
-    int threads = Config.threads();
+  static void frozenReader() {
+    int threads = demoThreads();
     int perThread = 3_000;
     long pops = (long) (threads - 1) * perThread;
     System.out.println("== Scenario 3: a reader frozen while pinned, " + threads + " threads ==");
@@ -152,8 +157,8 @@ public final class Demo {
   }
 
   /** Scenario 4: random load; nothing lost or doubled, no poison. */
-  private static void randomLoad() {
-    int threads = Config.threads();
+  static void randomLoad() {
+    int threads = demoThreads();
     int perThread = 20_000;
     System.out.println("== Scenario 4: mixed load, " + threads + " threads, seed " + Config.seed());
     var stack = new EpochStack(threads);

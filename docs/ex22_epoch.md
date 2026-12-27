@@ -10,7 +10,7 @@ Java's garbage collector makes this unnecessary for ordinary heap nodes. Example
 
 The problem is the one from example 21: a thread that has read a pointer to a node may still be *using* the node when another thread unlinks and recycles it. In this example recycling overwrites the node's value with a poison marker (`Long.MIN_VALUE`), so a use after free shows up as that value.
 
-Hazard pointers pay on every access (publish, then re-read) and bound the garbage. Epochs pay almost nothing per access (one read and one volatile write per *operation*) and give up the bound.
+Hazard pointers pay on every access (publish, then re-read) and bound the garbage. Epochs do less work per access (one volatile write per *operation*, against a publish plus a re-read for every node a hazard pointer protects) and give up the bound. This guide counts operations; it did not measure speed.
 
 ## 3. The idea
 
@@ -116,7 +116,7 @@ A thread's tags never decrease (the epoch only grows), so the list is sorted and
 
 **The recycler** poisons the node (`node.value = POISON; node.next = null`) and puts it on the free list of the thread whose `collect` found it. Free lists are per thread, so taking a node from one needs no CAS. A free list holds at most `4 * batch` nodes; extra nodes go to the garbage collector.
 
-**The list cap.** A thread's retired list holds at most `limit` nodes (default 65,536). A node retired past the cap is dropped for the garbage collector and counted by `dropped()`. In Java that is safe; in C++ it would be a leak. It is a safety net, not a bound by design: the demo and tests show the list growing to the cap first.
+**The list cap.** A thread's retired list holds at most `limit` nodes (default 65,536). A node retired past the cap is dropped for the garbage collector and counted by `dropped()`. In Java that is safe; in C++ it would be a leak. It is a safety net, not a bound by design: the cap test shows the list growing to the cap first (the demo's scenarios stay under it).
 
 **The pitfall.** `retire` must tag the node with a *fresh read* of the global epoch, taken after the unlink (`tagFor`). `BrokenEpochDomain` tags with the retiring thread's pinned epoch, which may lag the global one by one.
 
@@ -204,10 +204,10 @@ What to notice: in scenario 1 the reader's `peek` returns `-9223372036854775808`
 
 ## 10. When to use it
 
-In Java, do not recycle nodes; let the garbage collector do it. When you must pool (off-heap memory, native interop, buffers) and every thread leaves its critical section quickly, epochs are the cheapest scheme: one volatile write per operation, no re-read, and a batch scan. Use hazard pointers (example 21) when a thread can stall while holding a node and the memory a stall can pin must be bounded. The trade-off is robustness against throughput: epochs win on speed and lose when one reader stalls. Real systems mix the two or add a way to eject a stalled thread. The JDK has no epoch class; Linux RCU and Rust's `crossbeam-epoch` use the same idea.
+In Java, do not recycle nodes; let the garbage collector do it. When you must pool (off-heap memory, native interop, buffers) and every thread leaves its critical section quickly, epochs do the least work per operation: one volatile write per operation, no re-read, and a batch scan. Use hazard pointers (example 21) when a thread can stall while holding a node and the memory a stall can pin must be bounded. The trade-off is robustness against per-operation work: epochs do less work and lose when one reader stalls (speed was not measured here). Real systems mix the two or add a way to eject a stalled thread. The JDK has no epoch class; Linux RCU and Rust's `crossbeam-epoch` use the same idea.
 
 ## 11. Try it yourself
 
 1. Make `tryAdvance` run on every `retire` (`batch` 1). What does a retire cost now, and what does the longest retired list become without a stalled reader?
-2. Recycle at tag plus one instead of plus two. Which test fails, and why does the scripted schedule still not fail it? Write a schedule that does.
+2. Recycle at tag plus one instead of plus two. Which test fails? The scripted schedule fails it too (demo scenario 2 reports the wrong result), so ask why: what does the frozen reader's pinned epoch have to do with the tag? Then write a smaller schedule that fails it.
 3. Add an `unpinIfSlow` that unpins a thread that has stayed pinned for too long and makes its next read restart. What must the reader check before it uses a node?

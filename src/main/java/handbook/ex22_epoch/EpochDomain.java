@@ -154,10 +154,11 @@ public class EpochDomain<N> {
    * cannot advance by two, so no node this thread reaches afterwards can be recycled.
    *
    * <p>Progress: wait-free, one read of the global epoch and one volatile write, no loop. No
-   * linearization point: the write changes only the caller's own cell, which no operation's result
-   * depends on. The write must be volatile (a full fence on x86), not a release store: later reads
-   * of shared pointers must not move before it. A test cannot show that, because x86 does not
-   * reorder a store with a later load the way a weaker store would allow.
+   * linearization point: the write changes only the caller's own cell. Only {@link #tryAdvance}
+   * reads it, and the result of that call depends on it (a pinned thread blocks the advance), but
+   * no stack operation's result does. The write must be volatile (a full fence on x86), not a
+   * release store: later reads of shared pointers must not move before it. A test cannot show that,
+   * because x86 does not reorder a store with a later load the way a weaker store would allow.
    *
    * @param me the calling thread's id
    * @throws IllegalArgumentException if {@code me} is not a thread id of this domain
@@ -387,6 +388,7 @@ public class EpochDomain<N> {
 
   /**
    * Returns how many nodes all collects have recycled so far. A snapshot while threads run.
+   * Wait-free: one read per thread.
    *
    * @return the total number of recycled nodes
    */
@@ -400,6 +402,7 @@ public class EpochDomain<N> {
 
   /**
    * Returns how many nodes were dropped to the garbage collector because a list was full.
+   * Wait-free: one read per thread.
    *
    * @return the total number of dropped nodes
    */
@@ -412,7 +415,7 @@ public class EpochDomain<N> {
   }
 
   /**
-   * Returns the list cap per thread.
+   * Returns the list cap per thread. Wait-free: one read of a final field.
    *
    * @return the cap
    */
@@ -421,7 +424,8 @@ public class EpochDomain<N> {
   }
 
   /**
-   * Returns how many retires a thread makes between attempts to advance and collect.
+   * Returns how many retires a thread makes between attempts to advance and collect. Wait-free: one
+   * read of a final field.
    *
    * @return the batch size
    */
@@ -430,7 +434,7 @@ public class EpochDomain<N> {
   }
 
   /**
-   * Returns how many threads this domain was built for.
+   * Returns how many threads this domain was built for. Wait-free: one read of a final field.
    *
    * @return the thread count
    */
@@ -440,7 +444,8 @@ public class EpochDomain<N> {
 
   /**
    * Tells whether {@code node} waits on some list. A diagnostic for tests and the demo: exact only
-   * while no thread calls {@link #retire}; otherwise a racy snapshot of plain arrays.
+   * while no thread calls {@link #retire}; otherwise a racy snapshot of plain arrays. Wait-free: a
+   * scan bounded by the thread count and the list cap.
    *
    * @param node the node to look for
    * @return true if a list holds it

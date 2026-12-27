@@ -230,6 +230,7 @@ public final class EpochStack {
 
   /**
    * Returns how many nodes were ever allocated; reuse keeps this near the peak stack size.
+   * Wait-free: one read.
    *
    * @return the number of allocations so far
    */
@@ -238,7 +239,7 @@ public final class EpochStack {
   }
 
   /**
-   * Returns the reclamation domain, for its counters.
+   * Returns the reclamation domain, for its counters. Wait-free: one read of a final field.
    *
    * @return the domain
    */

@@ -1,9 +1,9 @@
 package handbook;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -26,6 +26,9 @@ public final class RunAll {
   static final Duration DEMO_TIMEOUT = Duration.ofSeconds(30);
 
   private static final int TAIL_LINES = 15;
+
+  /** How much of a demo's output is kept; older output is dropped. */
+  static final int CAPTURE_BYTES = 64 * 1024;
 
   /** The examples in order: the package name under {@code handbook}, each with a {@code Demo}. */
   static final List<String> EXAMPLES =
@@ -110,12 +113,20 @@ public final class RunAll {
    * @param examples package names under {@code handbook}, each holding a {@code Demo}
    * @param launcher how a demo is run
    * @param timeout the limit for each demo
-   * @return the number of demos that did not pass
+   * @return the number of demos that did not pass; once the thread is interrupted the remaining
+   *     demos are reported as not run and count as not passed
    */
   static int run(PrintStream out, List<String> examples, Launcher launcher, Duration timeout) {
     int passes = 0;
     int failures = 0;
+    boolean stopped = false;
     for (String example : examples) {
+      if (stopped || Thread.currentThread().isInterrupted()) {
+        stopped = true;
+        failures++;
+        out.printf("%-8s %-20s%s%n", "NOT RUN", example, "  (interrupted)");
+        continue;
+      }
       long start = System.nanoTime();
       Result result = launch(launcher, "handbook." + example + ".Demo", timeout);
       double seconds = (System.nanoTime() - start) / 1e9;
@@ -155,7 +166,11 @@ public final class RunAll {
     }
   }
 
-  /** Starts {@code java -cp <this classpath> mainClass} with the handbook properties. */
+  /**
+   * Starts {@code java -cp <this classpath> mainClass} with the handbook properties. The child
+   * never outlives this call: it is killed on a timeout, and also when the wait is interrupted or
+   * fails. Its output is read by a thread that keeps only the last {@value #CAPTURE_BYTES} bytes.
+   */
   static Result launchChild(String mainClass, Duration timeout)
       throws IOException, InterruptedException {
     List<String> command = new ArrayList<>();
@@ -168,29 +183,101 @@ public final class RunAll {
     command.add("-cp");
     command.add(System.getProperty("java.class.path"));
     command.add(mainClass);
-    Path log = Files.createTempFile("runall", ".log");
+    Process child = new ProcessBuilder(command).redirectErrorStream(true).start();
+    Capture capture = new Capture(child.getInputStream());
     try {
-      Process child =
-          new ProcessBuilder(command)
-              .redirectErrorStream(true)
-              .redirectOutput(log.toFile())
-              .start();
       child.getOutputStream().close();
+      capture.start();
       boolean exited = child.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
       if (!exited) {
-        child.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
-        return new Result(Status.TIMEOUT, -1, tail(log));
+        killAndWait(child);
+        return new Result(Status.TIMEOUT, -1, capture.tail());
       }
       int code = child.exitValue();
-      return new Result(code == 0 ? Status.PASS : Status.FAIL, code, tail(log));
+      return new Result(code == 0 ? Status.PASS : Status.FAIL, code, capture.tail());
     } finally {
-      Files.deleteIfExists(log);
+      if (child.isAlive()) {
+        killAndWait(child);
+      }
     }
   }
 
-  private static String tail(Path log) throws IOException {
-    List<String> lines =
-        new String(Files.readAllBytes(log), StandardCharsets.UTF_8).lines().toList();
-    return String.join("\n", lines.subList(Math.max(0, lines.size() - TAIL_LINES), lines.size()));
+  /** Kills the child and waits for it, keeping any interrupt for the caller. */
+  private static void killAndWait(Process child) {
+    child.destroyForcibly();
+    boolean interrupted = false;
+    try {
+      while (true) {
+        try {
+          child.waitFor(10, TimeUnit.SECONDS);
+          return;
+        } catch (InterruptedException e) {
+          interrupted = true;
+        }
+      }
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
+
+  /** Reads a child's output on a daemon thread and keeps only the last bytes of it. */
+  private static final class Capture implements Runnable {
+    private final InputStream in;
+    private final Thread thread = new Thread(this, "runall-capture");
+    private final byte[] ring = new byte[CAPTURE_BYTES];
+    private long total;
+
+    Capture(InputStream in) {
+      this.in = in;
+      thread.setDaemon(true);
+    }
+
+    void start() {
+      thread.start();
+    }
+
+    @Override
+    public void run() {
+      byte[] chunk = new byte[8192];
+      try {
+        for (int n = in.read(chunk); n >= 0; n = in.read(chunk)) {
+          synchronized (this) {
+            for (int i = 0; i < n; i++) {
+              ring[(int) (total++ % ring.length)] = chunk[i];
+            }
+          }
+        }
+      } catch (IOException e) {
+        // The pipe closed because the child was killed; what was read is the output.
+      }
+    }
+
+    /** The last lines of the output, with a note first when the beginning was dropped. */
+    String tail() {
+      try {
+        thread.join(5000);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      byte[] bytes;
+      long dropped;
+      synchronized (this) {
+        int size = (int) Math.min(total, ring.length);
+        bytes = new byte[size];
+        int from = (int) ((total - size) % ring.length);
+        for (int i = 0; i < size; i++) {
+          bytes[i] = ring[(from + i) % ring.length];
+        }
+        dropped = total - size;
+      }
+      List<String> lines = new String(bytes, StandardCharsets.UTF_8).lines().toList();
+      String last =
+          String.join("\n", lines.subList(Math.max(0, lines.size() - TAIL_LINES), lines.size()));
+      return dropped == 0
+          ? last
+          : "(output truncated: " + dropped + " earlier bytes dropped)\n" + last;
+    }
   }
 }

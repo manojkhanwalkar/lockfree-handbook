@@ -159,7 +159,7 @@ jobs:
           retention-days: 7
 
   # The one required status check. It passes when every job that ran passed; jobs skipped because
-  # the plan did not need them count as passes. Branch protection requires only this name.
+  # the plan did not need them count as passes. It is one of the eight checks branch protection requires.
   build:
     name: Build & test
     needs: [plan, static, test, full]

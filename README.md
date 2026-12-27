@@ -21,7 +21,7 @@ All 25 examples are merged, each with its demo, tests and guide, together with t
 | 7 | Wait-free universal construction | Wait-free | 6 | `java -cp target/classes handbook.ex07_universal_wf.Demo` | [guide](docs/ex07_universal_wf.md) |
 | 8 | Contended counters | Mixed | 5, 7 | `java -cp target/classes handbook.ex08_counters.Demo` | [guide](docs/ex08_counters.md) |
 | 9 | ABA and stamped references | Lock-free | 10 | `java -cp target/classes handbook.ex09_aba.Demo` | [guide](docs/ex09_aba.md) |
-| 10 | Bitonic counting network | Wait-free | 12 | `java -cp target/classes handbook.ex10_counting.Demo` | [guide](docs/ex10_counting.md) |
+| 10 | Bitonic counting network | Wait-free (quiescently consistent) | 12 | `java -cp target/classes handbook.ex10_counting.Demo` | [guide](docs/ex10_counting.md) |
 | 11 | Treiber stack | Lock-free | 11 | `java -cp target/classes handbook.ex11_treiber.Demo` | [guide](docs/ex11_treiber.md) |
 | 12 | Elimination backoff stack | Lock-free | 11 | `java -cp target/classes handbook.ex12_elimination.Demo` | [guide](docs/ex12_elimination.md) |
 | 13 | Michael–Scott queue | Lock-free | 10 | `java -cp target/classes handbook.ex13_msqueue.Demo` | [guide](docs/ex13_msqueue.md) |
@@ -50,7 +50,7 @@ scripts/test-example.sh 13                                  # only example 13's 
 scripts/test-example.sh changed                             # whatever your diff against origin/main affects
 ```
 
-`RunAll` starts each demo in its own JVM (a demo's `main` ends with `System.exit`), gives it 30 seconds, prints one line per example and a final `N passes, M failures`, and exits non-zero if any demo failed, timed out or could not start. A failing demo's last 15 lines of output are printed under its line. Real output from an 8-core machine (the same run under `taskset -c 0` also reports 25 passes, in about 19 s instead of 9 s):
+`RunAll` starts each demo in its own JVM (a demo's `main` ends with `System.exit`), gives it 30 seconds, prints one line per example and a final `N passes, M failures`, and exits non-zero if any demo failed, timed out or could not start. A failing demo's last 15 lines of output are printed under its line. Real output from an 8-core machine (the same run under `taskset -c 0` also reports 25 passes, in about 16 to 19 s instead of about 9 s):
 
 ```
 PASS     ex01_progress          0.8 s
@@ -90,7 +90,7 @@ Both work on a single demo (`java -Dhandbook.seed=42 -cp target/classes handbook
 
 ## How CI and the gates work
 
-Each pull request runs the style and structure checks (Spotless, Checkstyle, Error Prone, `RulesTest`) and only the tests of the examples it changes, each held to 95% line coverage for its own package; one aggregate check, `Build & test`, is the required status. Runs on `main`, nightly and manual runs execute the whole suite with the 95% project gate. Changes to shared source such as `RunAll` run everything.
+Each pull request runs the style and structure checks (Spotless, Checkstyle, Error Prone, `RulesTest`) and only the tests of the examples it changes, each held to 95% line coverage for its own package; `Build & test` is one aggregate check over those jobs. `main` is protected: eight checks must pass (`Build & test`, `Style and structure (Java 21)`, `Style and structure (Java 26)`, `Analyze (java-kotlin)`, `Analyze (actions)`, `Dependency review`, `Dependency scan`, `Secret scan`), the branch must be up to date with `main`, history is linear, and the rules apply to admins too; force-pushes and deletion are blocked. Runs on `main`, nightly and manual runs execute the whole suite with the 95% project gate. Changes to shared source such as `RunAll` run everything.
 
 ## What Java changes about the guarantees
 

@@ -71,6 +71,35 @@ class RunAllTest {
     }
   }
 
+  /** Prints about 8 MB, then a last line; far more than the capture keeps. */
+  public static final class Floods {
+    private Floods() {}
+
+    public static void main(String[] args) {
+      String line = "x".repeat(79);
+      for (int i = 0; i < 100_000; i++) {
+        System.out.println(line);
+      }
+      System.out.println("the last line");
+    }
+  }
+
+  /** Ends with exit code 3. */
+  public static final class ExitsThree {
+    private ExitsThree() {}
+
+    public static void main(String[] args) {
+      System.exit(3);
+    }
+  }
+
+  private static List<ProcessHandle> childrenRunning(Class<?> program) {
+    return ProcessHandle.current()
+        .descendants()
+        .filter(p -> p.info().commandLine().orElse("").contains(program.getName()))
+        .toList();
+  }
+
   private static String report(Launcher launcher, List<String> names, int[] failures) {
     var bytes = new ByteArrayOutputStream();
     try (var out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
@@ -211,11 +240,117 @@ class RunAllTest {
 
   @Test
   void sleepingChildIsKilledAtItsLimit() {
+    long start = System.nanoTime();
     Result r =
         assertTimeoutPreemptively(
             LIMIT, () -> RunAll.launchChild(Sleeps.class.getName(), Duration.ofMillis(500)));
+    double seconds = (System.nanoTime() - start) / 1e9;
     assertEquals(Status.TIMEOUT, r.status());
     assertEquals(-1, r.exitCode());
+    assertTrue(seconds < 5, "the child must be killed at its limit, took " + seconds + " s");
+    assertEquals(List.of(), childrenRunning(Sleeps.class), "the killed child must be gone");
+  }
+
+  @Test
+  void interruptedWaitKillsTheChildAndKeepsTheInterrupt() throws Exception {
+    Throwable[] thrown = new Throwable[1];
+    boolean[] flag = new boolean[1];
+    Thread runner =
+        new Thread(() -> {
+          try {
+            RunAll.launchChild(Sleeps.class.getName(), Duration.ofMinutes(5));
+          } catch (Throwable t) {
+            thrown[0] = t;
+          }
+          flag[0] = Thread.currentThread().isInterrupted();
+        });
+    runner.setDaemon(true);
+    runner.start();
+    long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+    while (childrenRunning(Sleeps.class).isEmpty() && System.nanoTime() < deadline) {
+      Thread.sleep(20);
+    }
+    assertEquals(1, childrenRunning(Sleeps.class).size(), "the child should be running");
+    runner.interrupt();
+    runner.join(30_000);
+    assertTrue(!runner.isAlive(), "the launcher must return after an interrupt");
+    assertTrue(thrown[0] instanceof InterruptedException, String.valueOf(thrown[0]));
+    assertEquals(List.of(), childrenRunning(Sleeps.class), "no child may be left running");
+  }
+
+  @Test
+  void runStopsAtAnInterruptAndReportsTheRestAsNotRun() {
+    int[] failures = new int[1];
+    List<String> launched = new ArrayList<>();
+    Launcher launcher =
+        (mainClass, timeout) -> {
+          launched.add(mainClass);
+          throw new InterruptedException("stop");
+        };
+    String text =
+        assertTimeoutPreemptively(
+            LIMIT,
+            () -> {
+              String r = report(launcher, List.of("exa", "exb", "exc"), failures);
+              assertTrue(Thread.interrupted(), "the interrupt flag must be restored");
+              return r;
+            });
+    assertEquals(List.of("handbook.exa.Demo"), launched);
+    assertEquals(3, failures[0]);
+    assertTrue(text.contains("CRASH    exa"), text);
+    assertTrue(text.contains("NOT RUN  exb"), text);
+    assertTrue(text.contains("NOT RUN  exc"), text);
+    assertTrue(text.endsWith("0 passes, 3 failures\n"), text);
+  }
+
+  @Test
+  void oneFailureCountsOnceWhateverItsTailLength() {
+    int[] failures = new int[1];
+    String text =
+        assertTimeoutPreemptively(
+            LIMIT,
+            () ->
+                report(
+                    stub("exb", new Result(Status.FAIL, 3, "first\nsecond\n")),
+                    List.of("exa", "exb"),
+                    failures));
+    assertEquals(1, failures[0]);
+    assertTrue(text.contains("(exit code 3)"), text);
+    assertTrue(text.contains("    | first\n    | second\n"), text);
+    assertTrue(text.endsWith("1 passes, 1 failures\n"), text);
+  }
+
+  @Test
+  void runPassesItsOwnTimeoutToTheLauncher() {
+    int[] failures = new int[1];
+    List<Duration> seen = new ArrayList<>();
+    Launcher launcher =
+        (mainClass, timeout) -> {
+          seen.add(timeout);
+          return new Result(Status.PASS, 0, "");
+        };
+    assertTimeoutPreemptively(LIMIT, () -> report(launcher, List.of("exa", "exb"), failures));
+    assertEquals(List.of(SHORT, SHORT), seen);
+  }
+
+  @Test
+  void childsExactExitCodeIsReported() {
+    Result r =
+        assertTimeoutPreemptively(
+            LIMIT, () -> RunAll.launchChild(ExitsThree.class.getName(), Duration.ofSeconds(30)));
+    assertEquals(Status.FAIL, r.status());
+    assertEquals(3, r.exitCode());
+  }
+
+  @Test
+  void floodOfOutputIsCappedAndKeepsTheEnd() {
+    Result r =
+        assertTimeoutPreemptively(
+            LIMIT, () -> RunAll.launchChild(Floods.class.getName(), Duration.ofSeconds(30)));
+    assertEquals(Status.PASS, r.status());
+    assertTrue(r.tail().startsWith("(output truncated: "), r.tail());
+    assertTrue(r.tail().endsWith("the last line"), r.tail());
+    assertTrue(r.tail().length() < RunAll.CAPTURE_BYTES, "tail length " + r.tail().length());
   }
 
   @Test

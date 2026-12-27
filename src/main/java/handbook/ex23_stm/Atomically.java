@@ -15,8 +15,10 @@ import java.util.function.Supplier;
  *
  * <p><b>Progress: obstruction-free.</b> A transaction that runs alone finishes. Two transactions
  * can keep aborting each other, so progress is not guaranteed under contention; the contention
- * manager makes that unlikely, not impossible. To avoid hanging forever, {@link #run} gives up
- * after {@code maxAttempts} aborted attempts with {@link ContentionException}.
+ * manager makes that unlikely, not impossible. To avoid retrying forever, {@link #run} gives up
+ * after {@code maxAttempts} aborted attempts with {@link ContentionException}. The bound counts
+ * attempts, not time: it does not help if one {@link ContentionManager#abortOther} call keeps
+ * answering false for the same owner (see that method).
  *
  * <p>The guide is {@code docs/ex23_stm.md}.
  */
@@ -37,7 +39,10 @@ public final class Atomically {
   private final Hook hook;
   private final int maxAttempts;
   private final boolean recheck;
-  private final AtomicLong ids = new AtomicLong();
+
+  /** One counter for every instance, so transaction ids are unique in the process and ordered. */
+  private static final AtomicLong IDS = new AtomicLong();
+
   private final LongAdder commits = new LongAdder();
   private final LongAdder aborts = new LongAdder();
 
@@ -64,7 +69,10 @@ public final class Atomically {
     this(manager, hook, maxAttempts, true);
   }
 
-  /** As above; {@code recheck} false is the teaching variant that omits step 4 of open. */
+  /**
+   * As above; {@code recheck} false is the teaching variant that omits the status re-check of open,
+   * both the one before asking the manager (step 2) and the one after taking ownership (step 4).
+   */
   Atomically(ContentionManager manager, Hook hook, int maxAttempts, boolean recheck) {
     this.manager = Objects.requireNonNull(manager, "manager");
     this.hook = Objects.requireNonNull(hook, "hook");
@@ -126,7 +134,7 @@ public final class Atomically {
 
   /** Starts an attempt without running a body; tests drive transactions by hand with it. */
   Transaction begin() {
-    return new Transaction(ids.incrementAndGet(), manager, hook, recheck);
+    return new Transaction(IDS.incrementAndGet(), manager, hook, recheck);
   }
 
   /** Returns the number of committed transactions. */

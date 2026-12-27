@@ -75,6 +75,7 @@ class SequentialTest {
       Atomically stm = new Atomically();
       TxObject<Cell> a = cell(5);
       AtomicInteger attempts = new AtomicInteger();
+      Transaction[] seen = new Transaction[1];
       IllegalArgumentException boom = new IllegalArgumentException("boom");
       IllegalArgumentException thrown =
           Guard.thrown(
@@ -83,8 +84,11 @@ class SequentialTest {
                   stm.run(() -> {
                     attempts.incrementAndGet();
                     a.open().value = 99;
+                    seen[0] = Transaction.current();
                     throw boom;
                   }));
+      assertEquals(
+          Transaction.Status.ABORTED, seen[0].status(), "the failed attempt must be aborted");
       assertSame(boom, thrown);
       assertEquals(1, attempts.get(), "a user exception must not be retried");
       assertEquals(5, a.peek().value, "the write of the failed body must not be visible");
@@ -171,15 +175,28 @@ class SequentialTest {
     Guard.run(() -> {
       Atomically stm = new Atomically();
       TxObject<Cell> a = cell(1);
+      Transaction[] outer = new Transaction[1];
       Guard.thrown(
           IllegalStateException.class,
           () ->
               stm.run(() -> {
                 a.open().value = 50;
+                outer[0] = Transaction.current();
                 return stm.run(() -> 1);
               }));
+      assertEquals(
+          Transaction.Status.ABORTED, outer[0].status(), "the outer transaction must be aborted");
       assertEquals(1, a.peek().value);
       assertNull(Transaction.current());
+    });
+  }
+
+  @Test
+  void idsAreUniqueAcrossInstances() {
+    Guard.run(() -> {
+      Transaction first = new Atomically().begin();
+      Transaction second = new Atomically().begin();
+      assertTrue(first.id() < second.id(), "ids come from one process-wide counter");
     });
   }
 

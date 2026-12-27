@@ -10,7 +10,10 @@ package handbook.ex23_stm;
 public interface ContentionManager {
   /**
    * Called each time {@code me} finds {@code other} active as owner of the object {@code me} is
-   * opening. Must return in bounded time, otherwise a frozen owner would block {@code me}.
+   * opening. Must return in bounded time, otherwise a frozen owner would block {@code me}. It must
+   * also eventually return true for the same owner: {@code open} loops inside one attempt while the
+   * owner stays active, and {@code maxAttempts} does not bound that loop. A manager that always
+   * answers false for a frozen owner can hang {@code open} for as long as that owner stays active.
    *
    * @param me the transaction trying to open the object
    * @param other the active owner

@@ -43,7 +43,7 @@ public final class Polite implements ContentionManager {
   }
 
   private static void randomSpin(int attempt) {
-    // The cap (2^12 iterations, a few microseconds) keeps every wait short after many attempts.
+    // The cap (2^12 iterations, tens of microseconds) keeps every wait short after many attempts.
     long bound = 1L << Math.min(attempt + 4, 12);
     long spins = ThreadLocalRandom.current().nextLong(1, bound + 1);
     for (long i = 0; i < spins; i++) {

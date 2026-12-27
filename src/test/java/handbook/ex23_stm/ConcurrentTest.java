@@ -34,36 +34,65 @@ class ConcurrentTest {
   void auditsAlwaysSeeTheExactTotalUnderContention() {
     Guard.run(() -> {
       int movers = Config.threads();
-      int auditors = 2;
-      int transfersEach = 1_500;
       Atomically stm = new Atomically();
       Bank bank = new Bank(stm, 10, 1_000);
-      AtomicInteger moversDone = new AtomicInteger();
       AtomicLong audits = new AtomicLong();
-      Workers.run(
-          movers + auditors,
-          LIMIT,
-          id -> {
-            Random random = Config.random("stm.bank." + id);
-            if (id < movers) {
+      bankRun(bank, movers, 1_500, -1, audits);
+      assertEquals(bank.total(), bank.committedTotal());
+      assertEquals((long) movers * 1_500 + audits.get(), stm.commits());
+      assertTrue(audits.get() >= 20L * 2);
+    });
+  }
+
+  /** A mover that throws is reported with its own exception, fast, and the auditors stop. */
+  @Test
+  void failingMoverIsReportedWithItsOwnExceptionAndTheAuditorsStop() {
+    Guard.run(() -> {
+      Atomically stm = new Atomically();
+      Bank bank = new Bank(stm, 10, 1_000);
+      AssertionError error =
+          Guard.thrown(AssertionError.class, () -> bankRun(bank, 2, 1_500, 10, new AtomicLong()));
+      assertTrue(
+          error.getMessage().contains("mover failed at 10"),
+          "the real exception must be reported, got: " + error.getMessage());
+    });
+  }
+
+  /**
+   * Runs {@code movers} transferring threads and two auditing threads. Mover 0 throws at transfer
+   * {@code failAt} when that is not negative. A mover counts as done even when it throws, so the
+   * auditors always stop.
+   */
+  private static void bankRun(
+      Bank bank, int movers, int transfersEach, int failAt, AtomicLong audits) {
+    int auditors = 2;
+    AtomicInteger moversDone = new AtomicInteger();
+    Workers.run(
+        movers + auditors,
+        LIMIT,
+        id -> {
+          Random random = Config.random("stm.bank." + id);
+          if (id < movers) {
+            try {
               for (int i = 0; i < transfersEach; i++) {
+                if (id == 0 && i == failAt) {
+                  throw new IllegalStateException("mover failed at " + i);
+                }
                 int from = random.nextInt(10);
                 int to = (from + 1 + random.nextInt(9)) % 10;
                 bank.transfer(from, to, 1 + random.nextInt(50));
               }
+            } finally {
               moversDone.incrementAndGet();
-            } else {
-              // At least 20 audits, and keep auditing until every mover is done.
-              for (int i = 0; i < 20 || moversDone.get() < movers; i++) {
-                assertEquals(bank.total(), bank.audit());
-                audits.incrementAndGet();
-              }
             }
-          });
-      assertEquals(bank.total(), bank.committedTotal());
-      assertEquals((long) movers * transfersEach + audits.get(), stm.commits());
-      assertTrue(audits.get() >= 20L * auditors);
-    });
+          } else {
+            // At least 20 audits, and keep auditing until every mover is done (or has failed).
+            for (int i = 0; i < 20 || moversDone.get() < movers; i++) {
+              assertEquals(bank.total(), bank.audit());
+              audits.incrementAndGet();
+            }
+          }
+        });
   }
 
   /** The same, with the more aggressive manager: it must stay correct, whatever its speed. */

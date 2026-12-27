@@ -67,7 +67,10 @@ public final class Transaction {
     return GENESIS;
   }
 
-  /** Returns this attempt's number; ids come from one counter, so they are unique. */
+  /**
+   * Returns this attempt's number; ids come from one process-wide counter, so they are unique and a
+   * smaller id started earlier.
+   */
   public long id() {
     return id;
   }

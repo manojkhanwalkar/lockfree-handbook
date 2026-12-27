@@ -127,7 +127,8 @@ public final class TxObject<T> {
 
   /**
    * Reads the last committed value outside any transaction. Wait-free: no loop, one read of the
-   * locator and one of the owner's status; the status read is the linearization point.
+   * locator and one of the owner's status; the locator read is the linearization point (or the
+   * owner's commit CAS, when the owner commits between the two reads).
    *
    * <p>It is atomic for this one object only: two calls on two objects need not see one moment. An
    * owner that has not committed yet is not seen, even when it is the calling transaction.
@@ -136,7 +137,9 @@ public final class TxObject<T> {
    */
   public T peek() {
     Locator<T> seen = locator.get();
-    // LINEARIZATION POINT: the owner's status at this read decides which version was current.
+    // LINEARIZATION POINT: the locator read above (if the owner commits before the status read,
+    // the owner's commit CAS). The status read only picks the version of that moment: an owner
+    // aborted in between still means the old version was the value at the locator read.
     boolean committed = seen.owner().status() == Transaction.Status.COMMITTED;
     return copy.apply(committed ? seen.newVersion() : seen.oldVersion());
   }

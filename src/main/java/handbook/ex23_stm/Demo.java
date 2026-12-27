@@ -90,11 +90,15 @@ public final class Demo {
         id -> {
           Random random = Config.random("stm.demo." + id);
           if (id < movers) {
-            for (int i = 0; i < 1_000; i++) {
-              int from = random.nextInt(10);
-              bank.transfer(from, (from + 1 + random.nextInt(9)) % 10, 1 + random.nextInt(50));
+            try {
+              for (int i = 0; i < 1_000; i++) {
+                int from = random.nextInt(10);
+                bank.transfer(from, (from + 1 + random.nextInt(9)) % 10, 1 + random.nextInt(50));
+              }
+            } finally {
+              // Counted even on failure, so the auditors always stop and the real error shows.
+              done.incrementAndGet();
             }
-            done.incrementAndGet();
           } else {
             for (int i = 0; i < 20 || done.get() < movers; i++) {
               check(bank.audit() == bank.total(), "an audit saw the wrong total");

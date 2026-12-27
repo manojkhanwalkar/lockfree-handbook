@@ -307,9 +307,10 @@ public final class EventPipeline {
    * @param producer this caller's producer id
    * @param event the event; its type must be below the type count
    * @return {@code true} if queued, {@code false} if the ring was full
-   * @throws IllegalStateException if the pipeline was closed, a pipeline thread failed, the
-   *     producer already finished, or another thread already submitted to the same ring (the owner
-   *     check is per ring, that is per producer id and worker, not per producer id alone)
+   * @throws IllegalStateException if the pipeline was closed, the producer already finished, or
+   *     another thread already submitted to the same ring (the owner check is per ring, that is per
+   *     producer id and worker, not per producer id alone). A failed worker is not reported here:
+   *     only {@link #submit} and {@link #awaitDrained} throw its cause.
    */
   public boolean trySubmit(int producer, Event event) {
     Objects.checkIndex(producer, producers);

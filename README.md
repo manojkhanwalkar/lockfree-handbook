@@ -6,7 +6,7 @@ Each example has its own `main`, its own tests and a guide in `docs/`, and impor
 
 ## Status
 
-The foundation is in place: the Maven build with Google Java Style gates, the shared `handbook.common` harness (slots, hooks, workers, the stall test, backoff, conservation checks and a linearizability checker) and CI that runs only the examples a change affects. The examples themselves are built in the order of [`spec/build-order.md`](spec/build-order.md); the table below shows which are done.
+All 25 examples are merged, each with its demo, tests and guide, together with the shared `handbook.common` harness, the Maven build with Google Java Style gates and CI that runs only the examples a change affects. `handbook.RunAll` runs every demo and reports `25 passes, 0 failures` (output below). The build order is in [`spec/build-order.md`](spec/build-order.md); every departure from the spec is in [`DEVIATIONS.md`](DEVIATIONS.md).
 
 ## The examples
 
@@ -36,19 +36,61 @@ The foundation is in place: the Maven build with Google Java Style gates, the sh
 | 22 | Epoch-based reclamation | Wait-free `pin`; reclamation can stall | 19 | `java -cp target/classes handbook.ex22_epoch.Demo` | [guide](docs/ex22_epoch.md) |
 | 23 | Software transactional memory | Obstruction-free | 20 | `java -cp target/classes handbook.ex23_stm.Demo` | [guide](docs/ex23_stm.md) |
 | 24 | Multi-word CAS | Lock-free | beyond AMP | `java -cp target/classes handbook.ex24_mcas.Demo` | [guide](docs/ex24_mcas.md) |
-| 25 | Capstone: event pipeline | Mixed, per stage | several | `java -cp target/classes handbook.ex25_pipeline.Demo` | planned |
+| 25 | Capstone: event pipeline | Mixed, per stage | several | `java -cp target/classes handbook.ex25_pipeline.Demo` | [guide](docs/ex25_pipeline.md) |
 
 ## Build and run
+
+Java 21 or later; the Maven wrapper is included, so nothing else needs installing.
 
 ```
 ./mvnw -q verify                                            # build and every test (the 95% project gate)
 java -cp target/classes handbook.ex13_msqueue.Demo          # one example, no Maven
-java -cp target/classes handbook.RunAll                     # every demo in order, pass/fail summary (added with the capstone)
+java -cp target/classes handbook.RunAll                     # every demo in order, pass/fail summary
 scripts/test-example.sh 13                                  # only example 13's tests and its coverage
 scripts/test-example.sh changed                             # whatever your diff against origin/main affects
 ```
 
-Thread count defaults to `max(4, availableProcessors())` (`-Dhandbook.threads=N`). Every run prints its random seed; replay it with `-Dhandbook.seed=N`. See [docs/testing.md](docs/testing.md) for how tests are selected.
+`RunAll` starts each demo in its own JVM (a demo's `main` ends with `System.exit`), gives it 30 seconds, prints one line per example and a final `N passes, M failures`, and exits non-zero if any demo failed, timed out or could not start. A failing demo's last 15 lines of output are printed under its line. Real output from an 8-core machine (the same run under `taskset -c 0` also reports 25 passes, in about 19 s instead of 9 s):
+
+```
+PASS     ex01_progress          0.8 s
+PASS     ex02_spsc              0.8 s
+PASS     ex03_registers         0.4 s
+PASS     ex04_snapshot          0.2 s
+PASS     ex05_consensus         0.3 s
+PASS     ex06_universal_lf      0.2 s
+PASS     ex07_universal_wf      0.2 s
+PASS     ex08_counters          0.7 s
+PASS     ex09_aba               0.3 s
+PASS     ex10_counting          0.1 s
+PASS     ex11_treiber           0.2 s
+PASS     ex12_elimination       0.2 s
+PASS     ex13_msqueue           0.2 s
+PASS     ex14_wfqueue           0.4 s
+PASS     ex15_listset           0.2 s
+PASS     ex16_hashset           0.2 s
+PASS     ex17_skiplist          0.3 s
+PASS     ex18_pqueue            0.2 s
+PASS     ex19_deque             0.3 s
+PASS     ex20_scheduler         0.3 s
+PASS     ex21_hazard            0.4 s
+PASS     ex22_epoch             0.3 s
+PASS     ex23_stm               0.1 s
+PASS     ex24_mcas              0.3 s
+PASS     ex25_pipeline          1.3 s
+25 passes, 0 failures
+```
+
+## Runtime knobs
+
+- `-Dhandbook.threads=N`: thread count, default `max(4, availableProcessors())`.
+- `-Dhandbook.seed=N`: random seed. Every run prints its seed; replay it with this flag.
+
+Both work on a single demo (`java -Dhandbook.seed=42 -cp target/classes handbook.ex13_msqueue.Demo`) and on `RunAll`, which passes every `handbook.*` property on to the demos. See [docs/testing.md](docs/testing.md) for how tests are selected.
+
+## How CI and the gates work
+
+Each pull request runs the style and structure checks (Spotless, Checkstyle, Error Prone, `RulesTest`) and only the tests of the examples it changes, each held to 95% line coverage for its own package; one aggregate check, `Build & test`, is the required status. Runs on `main`, nightly and manual runs execute the whole suite with the 95% project gate. Changes to shared source such as `RunAll` run everything.
 
 ## What Java changes about the guarantees
 
@@ -64,7 +106,8 @@ Thread count defaults to `max(4, availableProcessors())` (`-Dhandbook.threads=N`
 | `docs/` | one guide per example, plus [`common.md`](docs/common.md) (harness API) and [`testing.md`](docs/testing.md) |
 | `src/main/java/handbook/common` | harness and shared structures |
 | `scripts/` | test selection, per-package coverage gate, local runner |
-| `AGENTS.md` | how coding agents work in this repo |
+| `src/main/java/handbook/RunAll.java` | runs every demo and prints the summary |
+| `AGENTS.md` | how coding agents work in this repo; the defects reviews found are in [`docs/agent-lessons.md`](docs/agent-lessons.md) |
 | `DEVIATIONS.md` | every departure from the spec, with a reason |
 
 Licence: MIT.

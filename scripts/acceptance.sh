@@ -76,8 +76,13 @@ case "${1:-}" in
       start=$(now)
       timeout 10 java -cp target/classes "handbook.$name.Demo" > "$log" 2>&1
       rc=$?
-      record "demo-$name" "$rc" "$(since "$start")" "$log" \
-        "$([[ $rc == 124 ]] && echo 'not finished in 10 s' || { [[ $rc == 0 ]] || echo "exit $rc"; })"
+      detail=""
+      if [[ $rc == 124 ]]; then
+        detail="not finished in 10 s"
+      elif [[ $rc != 0 ]]; then
+        detail="exit $rc"
+      fi
+      record "demo-$name" "$rc" "$(since "$start")" "$log" "$detail"
     done
     ;;
   seed)

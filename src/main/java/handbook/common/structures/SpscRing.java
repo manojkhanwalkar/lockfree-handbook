@@ -269,9 +269,15 @@ public final class SpscRing<T> {
 
     private static void check(AtomicReference<Thread> owner, String role) {
       Thread me = Thread.currentThread();
+      Thread current = owner.get();
+      if (current == me) {
+        // Every call after the first ends here: one read. A CAS on each call would cost far more
+        // than the ring's own work, even when it fails.
+        return;
+      }
       // Try to claim the role. Only one thread can succeed; everyone else reads the winner below.
       owner.compareAndSet(null, me);
-      Thread current = owner.get();
+      current = owner.get();
       if (current != me) {
         throw new IllegalStateException(
             "SpscRing has one " + role + ", but " + me + " is not " + current);

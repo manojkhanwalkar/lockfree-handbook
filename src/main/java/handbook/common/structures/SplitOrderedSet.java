@@ -102,7 +102,7 @@ public final class SplitOrderedSet<T> {
    */
   public SplitOrderedSet(ToIntFunction<? super T> hasher, Hook hook) {
     this.hasher = Objects.requireNonNull(hasher, "hasher");
-    this.hook = hook;
+    this.hook = Objects.requireNonNull(hook, "hook");
     // Sentinel 0 has the smallest key (0), so it is the head of the whole list.
     buckets.set(0, new Node<>(sentinelKey(0), null, null));
   }

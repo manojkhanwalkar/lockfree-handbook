@@ -1,6 +1,7 @@
 package handbook.ex13_msqueue;
 
 import handbook.common.Hook;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -68,7 +69,7 @@ public final class MichaelScottQueue<T> {
    *     production
    */
   public MichaelScottQueue(Hook hook) {
-    this.hook = hook;
+    this.hook = Objects.requireNonNull(hook, "hook");
     Node<T> dummy = new Node<>(null);
     this.head = new AtomicReference<>(dummy);
     this.tail = new AtomicReference<>(dummy);

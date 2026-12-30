@@ -80,7 +80,7 @@ public final class LockFreeListSet<T extends Comparable<? super T>> {
    *     contains.beforeMarkRead}; use {@link Hook#NONE} in production
    */
   public LockFreeListSet(Hook hook) {
-    this.hook = hook;
+    this.hook = Objects.requireNonNull(hook, "hook");
   }
 
   /**

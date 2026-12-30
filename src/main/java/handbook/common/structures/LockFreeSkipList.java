@@ -91,7 +91,7 @@ public final class LockFreeSkipList<T extends Comparable<? super T>> {
    *     clamped to {@code 0 .. MAX_LEVELS - 1}; must be thread-safe
    */
   public LockFreeSkipList(Hook hook, IntSupplier topLevels) {
-    this.hook = hook;
+    this.hook = Objects.requireNonNull(hook, "hook");
     this.topLevels = topLevels;
     for (int level = 0; level < MAX_LEVELS; level++) {
       head.next[level] = new AtomicMarkableReference<>(null, false);

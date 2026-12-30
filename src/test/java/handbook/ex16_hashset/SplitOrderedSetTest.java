@@ -832,4 +832,10 @@ class SplitOrderedSetTest {
   void historiesAreLinearizableWithDistinctHashes() {
     stress(SplitOrderedSetTest::identity, 4, "hashset-identity");
   }
+
+  @Test
+  void nullHookIsRejectedAtConstruction() {
+    assertThrows(
+        NullPointerException.class, () -> new SplitOrderedSet<Integer>(Object::hashCode, null));
+  }
 }

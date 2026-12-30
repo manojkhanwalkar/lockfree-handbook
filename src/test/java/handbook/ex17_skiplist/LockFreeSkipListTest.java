@@ -706,4 +706,9 @@ class LockFreeSkipListTest {
   private static Task<Boolean> daemon(BooleanSupplier body) {
     return new Task<>(body::getAsBoolean);
   }
+
+  @Test
+  void nullHookIsRejectedAtConstruction() {
+    assertThrows(NullPointerException.class, () -> new LockFreeSkipList<Integer>(null));
+  }
 }

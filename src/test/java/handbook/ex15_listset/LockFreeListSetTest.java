@@ -545,4 +545,10 @@ class LockFreeListSetTest {
   private static Task<Boolean> daemon(BooleanSupplier body) {
     return new Task<>(body::getAsBoolean);
   }
+
+  @Test
+  void nullHookIsRejectedAtConstruction() {
+    assertThrows(NullPointerException.class, () -> new LockFreeListSet<Integer>(null));
+    assertThrows(NullPointerException.class, () -> new BrokenFlagListSet<Integer>(null));
+  }
 }

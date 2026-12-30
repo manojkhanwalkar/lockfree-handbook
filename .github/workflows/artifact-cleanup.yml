@@ -12,7 +12,7 @@ name: Artifact cleanup
 
 on:
   workflow_run:
-    workflows: [CI, Nightly mutation]
+    workflows: [CI, Nightly mutation, Acceptance]
     types: [completed]
   workflow_dispatch:
 

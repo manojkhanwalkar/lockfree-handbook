@@ -1,0 +1,143 @@
+# Nightly acceptance on x86-64 and ARM: a clean verify within 10 minutes, RunAll, every demo alone under
+# 10 s, and the full test suite with 20 different seeds. It runs on a schedule (only when code changed
+# since the last run) and by hand, never on a pull request, so it is not a required check.
+# How to read it: docs/testing.md.
+# Actions are pinned to commit SHAs (tag in the trailing comment). Dependabot keeps them current.
+name: Acceptance
+
+on:
+  schedule:
+    - cron: "47 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  JAVA_VERSION: "26"
+
+jobs:
+  # A scheduled run is skipped when nothing that can change the result differs from the last run that
+  # did the work. A manual run always runs.
+  gate:
+    name: Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          python3 scripts/nightly_gate.py --workflow acceptance.yml --marker "Acceptance summary"
+          src/ pom.xml .mvn/ mvnw checkstyle-suppressions.xml .github/workflows/acceptance.yml
+          scripts/acceptance.sh scripts/acceptance_summary.py scripts/nightly_gate.py
+
+  checks:
+    name: Verify, RunAll and demos (${{ matrix.os }})
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Acceptance checks
+        env:
+          ACCEPTANCE_ARCH: ${{ matrix.os }}
+        run: scripts/acceptance.sh checks
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: acceptance-checks-${{ matrix.os }}
+          path: acceptance-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # The summary job repeats the machines and the seed count: change both together.
+  # 40 jobs, at most 10 at once: a free plan runs 20 jobs at a time, and CI needs room too.
+  seeds:
+    name: Seed ${{ matrix.n }} (${{ matrix.os }})
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: Full suite with this seed
+        env:
+          ACCEPTANCE_ARCH: ${{ matrix.os }}
+          N: ${{ matrix.n }}
+        run: scripts/acceptance.sh seed "$N"
+      - name: Upload the result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: acceptance-seed-${{ matrix.n }}-${{ matrix.os }}
+          path: acceptance-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # The job the gate looks for: its success or failure means the checks really ran.
+  summary:
+    name: Acceptance summary
+    needs: [gate, checks, seeds]
+    if: ${{ !cancelled() && needs.gate.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: acceptance-*
+          path: results
+      - name: Summary
+        id: table
+        # --arch and --seeds repeat the matrices above: change both together.
+        run: |
+          set -o pipefail
+          mapfile -t demos < <(ls -d src/main/java/handbook/ex[0-9][0-9]_* | xargs -n1 basename)
+          python3 scripts/acceptance_summary.py --arch ubuntu-latest ubuntu-24.04-arm \
+            --seeds 20 --demos "${demos[@]}" -- results | tee -a "$GITHUB_STEP_SUMMARY"
+      # The gate looks for this step: a night without every result does not count as tested.
+      - name: Results complete
+        if: ${{ !cancelled() && steps.table.outputs.complete == 'true' }}
+        run: echo "every check has a result"

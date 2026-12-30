@@ -1,0 +1,92 @@
+# Nightly mutation testing with PIT: does a test fail when the code is wrong? Report only. It runs on
+# a schedule and by hand, never on a pull request, so it is not and cannot be a required check, and
+# surviving mutants do not fail it. It does fail when a report cannot be trusted (no mutants, or the
+# tests did not run). How to run and read it: docs/testing.md.
+# Actions are pinned to commit SHAs (tag in the trailing comment). Dependabot keeps them current.
+name: Nightly mutation
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  JAVA_VERSION: "26"
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      units: ${{ steps.units.outputs.units }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # The list comes from the source tree, so a new example is picked up by itself.
+      - id: units
+        run: echo "units=$(scripts/mutation.sh --list)" >> "$GITHUB_OUTPUT"
+
+  # One job per unit: common, common.structures and each example.
+  mutate:
+    name: Mutate ${{ matrix.unit }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        unit: ${{ fromJSON(needs.plan.outputs.units) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: PIT for ${{ matrix.unit }}
+        env:
+          UNIT: ${{ matrix.unit }}
+        run: scripts/mutation.sh "$UNIT"
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pit-${{ matrix.unit }}
+          path: target/pit-reports/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # One table for the whole run. Fails when a unit has no trustworthy report.
+  summary:
+    name: Summary
+    needs: [plan, mutate]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pit-*
+          path: pit
+      - name: Killed and survived per package
+        env:
+          UNITS: ${{ needs.plan.outputs.units }}
+        run: |
+          set -o pipefail
+          mapfile -t units < <(jq -r '.[]' <<<"$UNITS")
+          python3 scripts/mutation_summary.py --expect "${units[@]}" -- pit | tee -a "$GITHUB_STEP_SUMMARY"

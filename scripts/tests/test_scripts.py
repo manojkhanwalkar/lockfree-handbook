@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_guides  # noqa: E402
 import coverage_check  # noqa: E402
+import mutation_summary  # noqa: E402
 import select_tests  # noqa: E402
 
 
@@ -199,6 +200,51 @@ class GuideTests(unittest.TestCase):
     def test_every_guide_in_the_repository_shows_the_real_code(self):
         self.assertEqual(check_guides.problems(Path(__file__).resolve().parents[2]), [])
 
+
+
+def pit_report(*mutants):
+    body = "".join(
+        f"<mutation status='{status}'><mutatedClass>{cls}</mutatedClass></mutation>"
+        for cls, status in mutants)
+    return tree({"pit-x/mutations.xml": f"<mutations>{body}</mutations>"})
+
+
+class MutationSummaryTest(unittest.TestCase):
+    def run_main(self, *args):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = mutation_summary.main(list(args))
+        return code, out.getvalue()
+
+    def test_counts_per_package_and_survivors_do_not_fail(self):
+        root = pit_report(
+            ("handbook.ex01_progress.A", "KILLED"), ("handbook.ex01_progress.A$1", "SURVIVED"),
+            ("handbook.ex01_progress.B", "TIMED_OUT"), ("handbook.ex01_progress.B", "NO_COVERAGE"),
+            ("handbook.ex01_progress.B", "NON_VIABLE"))
+        code, out = self.run_main("--expect", "ex01_progress", "--", str(root))
+        self.assertEqual(0, code, out)
+        self.assertIn("| handbook.ex01_progress | 5 | 1 | 1 | 1 | 1 | 1 | 50% |", out)
+        self.assertIn("| **Total** | 5 |", out)
+
+    def test_untrustworthy_reports_fail(self):
+        for mutants in (
+            (),
+            (("handbook.common.A", "NO_COVERAGE"), ("handbook.common.A", "TIMED_OUT")),
+            (("handbook.common.A", "KILLED"), ("handbook.common.A", "RUN_ERROR"),
+             ("handbook.common.A", "RUN_ERROR")),
+        ):
+            code, out = self.run_main(str(pit_report(*mutants)))
+            self.assertEqual(1, code, out)
+            self.assertIn("**Problem:**", out)
+
+    def test_missing_report_unit_or_broken_xml_fails(self):
+        self.assertEqual(1, self.run_main(str(tree({})))[0])
+        root = pit_report(("handbook.common.A", "KILLED"))
+        code, out = self.run_main("--expect", "common", "structures", "--", str(root))
+        self.assertEqual(1, code)
+        self.assertIn("no mutants reported for unit structures", out)
+        self.assertNotIn("for unit common", out)
+        self.assertEqual(1, self.run_main(str(tree({"a/mutations.xml": "<mutations>"})))[0])
 
 if __name__ == "__main__":
     unittest.main()

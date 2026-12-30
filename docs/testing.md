@@ -49,6 +49,41 @@ The branch must also be up to date with `main`, and the history is linear. The r
 
 **A known trade-off.** The tests of a shared structure live in the example that teaches it. So a pull request that changes only the structure is held to the tests of the examples that use it. The structure's own 95% figure is confirmed by the full run on `main` and by the nightly run.
 
+## Mutation testing (nightly, report only)
+
+Coverage says a line ran. Mutation testing asks whether a test would notice if the line were wrong. [PIT](https://pitest.org) changes the compiled code a little (flips a comparison, removes a call, changes a return value) and runs the tests that cover it. If a test fails, the mutant is **killed**. If all pass, it **survived**.
+
+The `Nightly mutation` workflow (`.github/workflows/mutation.yml`) does this for `common`, `common.structures` and each example, one job each. It runs every night and on demand (`gh workflow run mutation.yml`). It never runs on a pull request and is not a required check. PIT is in the `mutation` Maven profile, so the normal build does not load it.
+
+On your machine:
+
+```
+scripts/mutation.sh 13            # one example
+scripts/mutation.sh common        # the harness
+scripts/mutation.sh structures    # the shared structures, tested by every example
+xdg-open target/pit-reports/index.html   # `open` on macOS
+```
+
+**Where to read the results.** The `Summary` job shows one table per run: mutants, killed and survived per package. For details, download the `pit-<unit>` artifact and open `index.html`; it marks each changed line.
+
+| Column | Meaning |
+|---|---|
+| Killed | A test failed. Good. |
+| Timed out | The mutant spun or hung and PIT stopped it (1.5 x the normal test time plus 8 s). Counted as detected. |
+| Survived | The tests ran the line and still passed. A missing assertion, or a change that makes no difference. |
+| No coverage | No test runs the line. |
+| Other | Run errors, memory errors, and mutants the JVM rejects (not viable). |
+| Detected | Killed, timed out and memory errors, out of all viable mutants. |
+
+There is no threshold: survivors never fail the run. The run does fail, loudly, when a report cannot be trusted: no mutants, no mutant killed by a test (the tests did not run), mostly run errors, or a unit without a report. PIT itself fails if a test fails before any mutation.
+
+**Limits. A high score does not show that the concurrency is right.**
+
+- PIT does not mutate memory ordering. It does not turn a `volatile` field into a plain one, or swap `VarHandle` `getAcquire`, `setRelease` or `compareAndSet` for weaker or stronger modes. Those bugs are the point of this handbook, and only the stress tests, the linearizability checks, the replayed schedules and review look for them.
+- A survivor in a retry loop or a backoff is often harmless: the change makes the code slower, not wrong.
+- The tests race real threads, so a few mutants can be killed one night and survive the next. The seed is fixed (`-Dhandbook.seed=1`), but thread timing is not.
+- In the `common` job only the common tests run. In an example's job only that example's tests run, so it shows what that example's tests catch.
+
 ## Fast loop for agents
 
 `~/.claude/skills/templates/fast-loop/fast-test.sh` compiles only the files that differ from `HEAD` and runs named JUnit classes in about 3 seconds. `fast-mutate.py` does the mutation checks. Maven runs only for the gates.

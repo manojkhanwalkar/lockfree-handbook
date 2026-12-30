@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Mutation testing (PIT) for one unit. Report only: surviving mutants never fail it.
+#
+#   scripts/mutation.sh 13            example 13 (or the full exNN_name)
+#   scripts/mutation.sh common        the harness, without common.structures
+#   scripts/mutation.sh structures    common.structures, tested by every example that uses them
+#   scripts/mutation.sh --list        all units as a JSON array (the CI matrix)
+#
+# The report is in target/pit-reports/ (index.html, mutations.xml). See docs/testing.md.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+arg="${1:?usage: mutation.sh <NN|exNN_name|common|structures|--list>}"
+
+if [[ "$arg" == --list ]]; then
+  printf '["common","structures"'
+  for d in src/main/java/handbook/ex[0-9][0-9]_*/; do
+    printf ',"%s"' "$(basename "$d")"
+  done
+  printf ']\n'
+  exit 0
+fi
+
+excluded=""
+case "$arg" in
+  common)
+    classes="handbook.common.*"
+    excluded="handbook.common.structures.*"
+    tests="handbook.common.*"
+    ;;
+  structures)
+    # A structure's tests live in the example that teaches it, so use every example's tests too.
+    classes="handbook.common.structures.*"
+    tests="handbook.common.*,handbook.ex*"
+    ;;
+  *)
+    name=""
+    num="${arg#ex}"; num="${num%%_*}"
+    [[ "$num" =~ ^[0-9]+$ ]] && printf -v num '%02d' "$((10#$num))"
+    for d in src/main/java/handbook/ex"${num}"_*/; do
+      [[ -d "$d" ]] && { name=$(basename "$d"); break; }
+    done
+    [[ -n "$name" ]] || { echo "no unit matching '$arg'" >&2; exit 2; }
+    classes="handbook.$name.*"
+    tests="handbook.$name.*"
+    ;;
+esac
+
+MVN=(./mvnw -B -ntp)
+if [[ -x "${MVN_SLOT:-}" ]]; then MVN=("$MVN_SLOT" "${MVN[@]}"); fi
+# A report left by an earlier run must never pass for this one.
+rm -rf target/pit-reports
+exec "${MVN[@]}" -Pmutation test-compile org.pitest:pitest-maven:mutationCoverage \
+  -Djacoco.skip=true \
+  -DtargetClasses="$classes" -DexcludedClasses="$excluded" -DtargetTests="$tests"

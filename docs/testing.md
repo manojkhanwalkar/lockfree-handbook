@@ -53,7 +53,7 @@ The branch must also be up to date with `main`, and the history is linear. The r
 
 Coverage says a line ran. Mutation testing asks whether a test would notice if the line were wrong. [PIT](https://pitest.org) changes the compiled code a little (flips a comparison, removes a call, changes a return value) and runs the tests that cover it. If a test fails, the mutant is **killed**. If all pass, it **survived**.
 
-The `Nightly mutation` workflow (`.github/workflows/mutation.yml`) does this for `common`, `common.structures` and each example, one job each. It is scheduled every night and can be started by hand (`gh workflow run mutation.yml`); see [when a nightly run is skipped](#when-a-nightly-run-is-skipped). It never runs on a pull request and is not a required check. PIT is in the `mutation` Maven profile, so the normal build does not load it.
+The `Nightly mutation` workflow (`.github/workflows/mutation.yml`) does this for `common`, `common.structures` and each example, one job each. It is scheduled every night and can be started by hand (`gh workflow run mutation.yml`); see [when a nightly run is skipped](#when-a-nightly-run-is-skipped). It never runs on a pull request and is not a required check. The `Demo` classes are not mutated: they print a walkthrough, and their output lines would drown the real findings. PIT is in the `mutation` Maven profile, so the normal build does not load it.
 
 On your machine:
 
@@ -72,7 +72,7 @@ xdg-open target/pit-reports/index.html   # `open` on macOS
 | Timed out | The mutant spun or hung and PIT stopped it (1.5 x the normal test time plus 8 s). Counted as detected. |
 | Survived | The tests ran the line and still passed. A missing assertion, or a change that makes no difference. |
 | No coverage | No test runs the line. |
-| Other | Run errors, memory errors, and mutants the JVM rejects (not viable). |
+| Other | Run errors, memory errors (which also count as detected), and mutants the JVM rejects (not viable). |
 | Detected | Killed, timed out and memory errors, out of all viable mutants. |
 
 There is no threshold: survivors never fail the run. The run does fail, loudly, when a report cannot be trusted: no mutants, no mutant killed by a test (the tests did not run), mostly run errors, or a unit without a report. PIT itself fails if a test fails before any mutation.
@@ -86,7 +86,7 @@ There is no threshold: survivors never fail the run. The run does fail, loudly, 
 
 ## When a nightly run is skipped
 
-A scheduled run does nothing if no code changed. Its `Gate` job (`scripts/nightly_gate.py`) finds the last run on `main` that really did the work and ended in success or failure; a skipped or cancelled run does not count. It runs again only if `src/`, `pom.xml`, `.mvn/`, `mvnw`, the workflow or a script it uses differs from that commit. A change to docs alone is skipped. If there is no such run, or the lookup fails, it runs. The job summary says why it ran or skipped. A run you start by hand is never skipped.
+A scheduled run does nothing if no code changed. Its `Gate` job (`scripts/nightly_gate.py`) finds the last run on `main` that really did the work and ended in success or failure; a skipped or cancelled run does not count, and neither does a run that broke before every result was in. It runs again only if `src/`, `pom.xml`, `.mvn/`, `mvnw`, the workflow or a script it uses differs from that commit. A change to docs alone is skipped. If there is no such run, or the lookup fails, it runs. The job summary says why it ran or skipped. A run you start by hand is never skipped.
 
 So a failing night is not repeated until something changes. Note also that GitHub turns scheduled workflows off after 60 days without any repository activity.
 

@@ -242,6 +242,19 @@ class MutationSummaryTest(unittest.TestCase):
             self.assertEqual(1, code, out)
             self.assertIn("**Problem:**", out)
 
+    def test_every_mutant_is_in_exactly_one_column(self):
+        root = pit_report(("handbook.common.A", "KILLED"), ("handbook.common.A", "MEMORY_ERROR"))
+        self.assertIn("| handbook.common | 2 | 1 | 0 | 0 | 0 | 1 | 100% |",
+                      self.run_main(str(root))[1])
+
+    def test_tells_the_workflow_whether_the_results_are_complete(self):
+        good = pit_report(("handbook.common.A", "KILLED"))
+        for root, expected in ((good, "true"), (tree({}), "false")):
+            out = Path(tempfile.mkdtemp()) / "out"
+            with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}):
+                self.run_main(str(root))
+            self.assertEqual(f"complete={expected}\n", out.read_text())
+
     def test_missing_report_unit_or_broken_xml_fails(self):
         self.assertEqual(1, self.run_main(str(tree({})))[0])
         root = pit_report(("handbook.common.A", "KILLED"))
@@ -257,7 +270,7 @@ class NightlyGateTest(unittest.TestCase):
 
     @staticmethod
     def shell(runs, changed=""):
-        """runs: (id, conclusion, marker job conclusion, sha), newest first."""
+        """runs: (id, conclusion, "Results complete" step conclusion, sha), newest first."""
         def sh(args):
             if args[0] == "git":
                 return changed
@@ -266,7 +279,8 @@ class NightlyGateTest(unittest.TestCase):
                 return json.dumps({"workflow_runs": [
                     {"id": i, "conclusion": c, "head_sha": sha} for i, c, _, sha in runs]})
             job = next(m for i, _, m, _ in runs if f"/runs/{i}/jobs" in url)
-            return json.dumps({"jobs": [{"name": "Summary", "conclusion": job}]})
+            return json.dumps({"jobs": [{"name": "Summary", "conclusion": "failure", "steps": [
+                {"name": "Results complete", "conclusion": job}]}]})
         return sh
 
     def decide(self, sh, event="schedule"):

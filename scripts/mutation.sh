@@ -20,7 +20,8 @@ if [[ "$arg" == --list ]]; then
   exit 0
 fi
 
-excluded=""
+# Demos print a walkthrough; mutating their output lines says nothing about the tests.
+excluded="handbook.*.Demo*"
 case "$arg" in
   common)
     classes="handbook.common.*"

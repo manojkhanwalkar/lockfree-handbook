@@ -110,9 +110,14 @@ jobs:
           pattern: pit-*
           path: pit
       - name: Killed and survived per package
+        id: table
         env:
           UNITS: ${{ needs.plan.outputs.units }}
         run: |
           set -o pipefail
           mapfile -t units < <(jq -r '.[]' <<<"$UNITS")
           python3 scripts/mutation_summary.py --expect "${units[@]}" -- pit | tee -a "$GITHUB_STEP_SUMMARY"
+      # The gate looks for this step: a night without every report does not count as tested.
+      - name: Results complete
+        if: ${{ !cancelled() && steps.table.outputs.complete == 'true' }}
+        run: echo "every unit has a report"

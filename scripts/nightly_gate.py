@@ -5,8 +5,9 @@ Usage: nightly_gate.py --workflow FILE.yml --marker "JOB NAME" PATH...
 
 PATH is a file, or a directory ending in "/", that can change the result. Only a scheduled run is
 ever skipped; any other event (a manual run) always runs. A scheduled run compares HEAD with the
-commit of the newest run on main that concluded success or failure and whose marker job did too, so
-a night that only skipped does not count as tested. No such run, or any lookup error, means run.
+commit of the newest run on main that concluded success or failure and whose marker job passed its
+"Results complete" step. So a night that only skipped, or that broke before every result was in (a
+failed download, say), does not count as tested. No such run, or any lookup error, means run.
 Writes run=true|false to $GITHUB_OUTPUT and the reason to $GITHUB_STEP_SUMMARY.
 """
 import argparse
@@ -16,6 +17,8 @@ import subprocess
 import sys
 
 DONE = ("success", "failure")
+# The step the marker job runs only when every expected result exists.
+COMPLETE = "Results complete"
 
 
 def command(args):
@@ -31,7 +34,9 @@ def last_tested(repo, workflow, marker, current, sh):
             continue
         jobs = json.loads(sh(["gh", "api", f"repos/{repo}/actions/runs/{run['id']}/jobs"
                               "?per_page=100"]))["jobs"]
-        if any(j["name"] == marker and j["conclusion"] in DONE for j in jobs):
+        if any(j["name"] == marker
+               and any(s["name"] == COMPLETE and s["conclusion"] == "success" for s in j["steps"])
+               for j in jobs):
             return run["head_sha"]
     return None
 

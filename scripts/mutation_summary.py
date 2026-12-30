@@ -8,6 +8,7 @@ be trusted: none found, no mutants, no mutant killed by a test (the tests did no
 errors, or an expected unit without a report.
 """
 import argparse
+import os
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -44,7 +45,7 @@ def problem(counts):
 def row(name, c):
     total = sum(c.values())
     detected = c["KILLED"] + c["TIMED_OUT"] + c["MEMORY_ERROR"]
-    other = total - detected - c["SURVIVED"] - c["NO_COVERAGE"]
+    other = total - c["KILLED"] - c["TIMED_OUT"] - c["SURVIVED"] - c["NO_COVERAGE"]
     viable = total - c["NON_VIABLE"]
     score = f"{100 * detected / viable:.0f}%" if viable else "-"
     return (f"| {name} | {total} | {c['KILLED']} | {c['TIMED_OUT']} | {c['SURVIVED']} "
@@ -91,6 +92,10 @@ def main(argv=None):
     a = ap.parse_args(argv)
     text, problems = summarize(find_reports(a.paths), a.expect)
     print(text, end="")
+    # For the workflow's "Results complete" step, which the nightly gate relies on.
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write(f"complete={str(not problems).lower()}\n")
     return 1 if problems else 0
 
 

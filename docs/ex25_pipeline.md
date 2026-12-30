@@ -1,13 +1,40 @@
 # Example 25: Capstone event pipeline
 
+> **Before you start.** Level: capstone. Read first: [example 2](ex02_spsc.md) (ring), [example 4](ex04_snapshot.md) (snapshot), [example 8](ex08_counters.md) (striped counter) and [example 16](ex16_hashset.md) (hash set). Terms used: [progress guarantee](glossary.md#progress-guarantee), [blocking](glossary.md#blocking), [snapshot](glossary.md#snapshot), [stall](glossary.md#stall).
+
 ## 1. What you will learn
-You will combine four shared structures into one small analytics pipeline that ingests events, drops duplicates and counts the rest, and you will see why stages that are each wait-free or lock-free do not make a lock-free whole. **Progress guarantee:** mixed, stage by stage (the pipeline as a whole is *not* lock-free). **AMP chapter:** none of its own; it combines the structures of examples 2, 4, 8 and 16 (see their guides).
+
+You will combine four structures from earlier examples into one small analytics pipeline. It takes in events, drops duplicates and counts the rest. You will see why stages that are each wait-free or lock-free do not make a lock-free whole.
+
+**Progress guarantee:** mixed, stage by stage; the pipeline as a whole is *not* lock-free. **AMP chapter:** none of its own.
 
 ## 2. The problem
-A single queue between all producers and all workers is a hot spot, a shared counter is a hot spot, and a set behind a lock makes every worker wait for the slowest one. Splitting the work removes those hot spots, but the pieces still have to cooperate: when do the workers stop, how does a reporter read counts that are still changing, and what happens when one worker stops?
+
+The simple design has one queue between all producers and all workers, one shared counter, and one set behind a lock. Every thread then competes for the same three places. Splitting the work removes these hot spots, but the pieces still have to cooperate. Three questions come up:
+
+- **When may a worker stop?** This is easy to get wrong:
+
+  | Step | Worker | Producer |
+  |---|---|---|
+  | 1 | looks at the ring: empty | |
+  | 2 | | adds its last event |
+  | 3 | | says "I am done" |
+  | 4 | sees "done" and leaves | |
+
+  The last event stays in the ring forever.
+- **How does a reporter read counts that are still changing?**
+- **What happens to everyone else when one worker stalls?**
 
 ## 3. The idea
-Think of a sorting office. Each sender (producer) has a private chute to each clerk (worker), so no two senders fight over a chute. The clerk who owns a letter is chosen by a hash of its id. Every clerk checks each letter against one shared register of ids already seen, ticks a private tally per letter type, and now and then writes their running total on a shared board that an inspector (the reporter) can read as one consistent picture. At closing time each sender hangs a "finished" sign on their door; a clerk goes home only after seeing every sign and *then* finding every chute empty.
+
+Think of a sorting office.
+
+- **Chutes.** Each sender (producer) has a private chute to each clerk (worker). No two senders share a chute.
+- **Routing.** A hash of the letter's id decides which clerk gets it.
+- **Duplicates.** Every clerk checks each letter against one shared register of ids already seen.
+- **Counting.** Each clerk keeps a private tally per letter type.
+- **Reporting.** Now and then each clerk writes their total on a shared board. An inspector (the reporter) can read the whole board as one consistent picture.
+- **Closing time.** Each sender hangs a "finished" sign on the door. A clerk goes home only after seeing every sign and *then* finding every chute empty.
 
 ## 4. Code structure
 | Class | Role |
@@ -20,7 +47,7 @@ Think of a sorting office. Each sender (producer) has a private chute to each cl
 Shared structures used (`handbook.common.structures`): `SpscRing` (one ring per producer and worker pair, owner checks on), `SplitOrderedSet` (the dedup register), `StripedCounter` (one per event type, one slot per worker), `AtomicSnapshot` (one slot per worker). It also uses `handbook.common.Hook` (points `worker.beforeProcess.W`, `worker.afterProcess.W`, `worker.idle.W`, `producer.ringFull`).
 
 ## 5. Code walkthrough
-**One event** (`process`). The worker asks the shared set whether it has seen the id. Exactly one worker gets `true` for an id. Only then does it count the event in its own counter slot, and every `publishEvery` accepted events it writes its total into its own snapshot slot.
+**One event** (`process`). The worker adds the id to the shared set. Exactly one `add` of an id returns `true`. Only then does the worker count the event in its own counter slot. Every `publishEvery` accepted events it writes its total into its own snapshot slot.
 
 ```java
   private void process(int w, Local me, Event event) {
@@ -37,7 +64,7 @@ Shared structures used (`handbook.common.structures`): `SpscRing` (one ring per 
   }
 ```
 
-**Shutdown** (`workerMain`). A pass that found every ring empty ends at the `worker.idle` hook. The correct worker then reads every `done` flag, and only if all are true looks at the rings once more; an empty look after "all done" is final.
+**Shutdown** (`workerMain`). When a worker finds all its rings empty, it reads every `done` flag. Only if all are true does it look at the rings once more. An empty look *after* "all done" is final. The first branch below is the wrong order, kept for the demo:
 
 ```java
         if (shutdown == Shutdown.EMPTY_THEN_DONE) {
@@ -115,14 +142,34 @@ W: read done -> true  -> poll -> event   (kept: DONE_THEN_EMPTY)
 ```
 
 ## 7. Why it is correct
-- **Each ring has one producer and one consumer.** Producer `p` is the only caller for `ring[p][*]`, worker `w` the only reader of `ring[*][w]`. The rings are built with owner checks, so a second thread that submits an event to a ring another thread already uses gets `IllegalStateException`. The check is per ring, not per producer id: a second thread for the same producer id is caught only when its event goes to a ring the first thread has used.
-- **Accepted equals distinct.** `SplitOrderedSet.add` returns `true` once per id, so each id is counted once however its duplicates interleave. The hash routing sends every copy of an id to the same worker, so by itself it would never make two workers race on one id; `duplicatesRoutedToDifferentWorkersAreCountedOnce` uses a package-private routing switch that sends both producers' copies to different workers, and exactly one worker gets `true` for each id.
-- **Counts by type are exact after the drain.** Each worker adds to its own counter slot, and `countsByType` is read after every worker has exited.
-- **Snapshot totals never go down.** A worker's published count only grows, so the sum of one scan is never below the sum of an earlier scan. This follows from each slot growing and would hold for a plain slot-by-slot read too, so the monotonicity tests cannot tell whether the scan is atomic. That the per-worker counts in one `Progress` are from one instant rests on `AtomicSnapshot`'s own contract (example 4), not on a pipeline test.
-- **Shutdown loses nothing.** A producer sets its flag after its last `offer`. A worker that reads the flag as true therefore sees every offer, so the look after the flag is final. The wrong order cannot promise this.
-- **The pipeline is not lock-free.** A full ring makes its producer wait for the worker (`fullRingBlocksItsProducerAndFrozenWorkerLeavesSplitProducersRunning` shows `trySubmit` refusing and `submit` not returning), and a worker frozen at `worker.beforeProcess.0` stalls the rings it reads. Whether the other workers carry on depends on the producers. That test splits them on purpose (producer 1 sends only to worker 0, producer 0 only to worker 1), so worker 1 still finishes all its events; it fails with a named assertion if `process` is made `synchronized` in a scratch copy. Under the real hash routing the other test, `frozenWorkerStallsEveryProducerUnderHashRouting`, shows both producers soon waiting on worker 0's full ring while worker 1 sits idle at the few events it already had. If a worker dies with an exception, `submit` and `awaitDrained` throw it (`workerFailureReleasesItsProducersAndSurfacesWhileOtherWorkersRun`) instead of leaving producers waiting.
 
-Two limits are honest ones. `SplitOrderedSet` has at most 16,384 buckets, so with about 900,000 distinct ids the lists behind each bucket are about 55 items long, and the set is the slowest stage: 900,000 adds on one thread added 1.3 to 1.5 seconds in a measurement. The set also grows with the number of distinct ids; a real pipeline would expire old ids.
+**Each ring has one producer and one consumer.** Only producer `p` writes to `ring[p][*]`, and only worker `w` reads `ring[*][w]`. The rings check this: a second thread that submits to a ring another thread already uses gets an `IllegalStateException`. The check is per ring, not per producer id. So a second thread with the same producer id is caught only when its event goes to a ring the first thread has used.
+
+**The number accepted equals the number of distinct ids.** `SplitOrderedSet.add` returns `true` once per id, so each id is counted once, however its duplicates interleave. With hash routing all copies of an id go to the same worker, so two workers never race on one id. To test the race anyway, `duplicatesRoutedToDifferentWorkersAreCountedOnce` sends the copies to different workers through a package-private switch. Exactly one worker gets `true` for each id.
+
+**The counts by type are exact after the drain.** Each worker adds to its own counter slot, and `countsByType` is read after every worker has exited.
+
+**The reported totals never go down.** Each worker's published count only grows, so no scan's sum is below an earlier one. A plain slot-by-slot read would have this property too, so the tests for it cannot tell whether the scan is atomic. That all counts in one `Progress` are from one instant rests on `AtomicSnapshot`'s own contract (example 4).
+
+**Shutdown loses nothing.** A producer sets its flag after its last `offer`. A worker that reads the flag as true therefore sees every offer. So the look after the flag is final. The wrong order cannot promise this.
+
+### Why the pipeline is not lock-free
+
+A full ring makes its producer wait for the worker. And a worker frozen at `worker.beforeProcess.0` stalls every ring it reads. What happens to the others depends on the producers:
+
+| Test | Routing | Result while worker 0 is frozen |
+|---|---|---|
+| `fullRingBlocksItsProducerAndFrozenWorkerLeavesSplitProducersRunning` | split: producer 1 sends only to worker 0, producer 0 only to worker 1 | producer 1 is stuck in `submit`; worker 1 still finishes all its events |
+| `frozenWorkerStallsEveryProducerUnderHashRouting` | the real hash routing | both producers soon wait on worker 0's full ring, and worker 1 runs out of events |
+
+The first test fails with a named assertion if `process` is made `synchronized` in a scratch copy.
+
+A worker that dies with an exception does not leave the producers waiting: `submit` and `awaitDrained` throw its exception (`workerFailureReleasesItsProducersAndSurfacesWhileOtherWorkersRun`).
+
+### Two limits
+
+- `SplitOrderedSet` has at most 16,384 buckets. With about 900,000 distinct ids, the list behind each bucket is about 55 items long. The set is the slowest stage: in a measurement, 900,000 adds on one thread took 1.3 to 1.5 seconds.
+- The set grows with the number of distinct ids. A real pipeline would expire old ids.
 
 ## 8. Run it
 ```text
@@ -161,11 +208,15 @@ sequential run [250000, 200000, 250000, 200000]
 OK
 ```
 
-Notice: the wrong shutdown order loses the one event on a fixed schedule and the right order keeps it; worker 1 accepted every one of its 1000 events while worker 0 was frozen (`total=1000, perWorker=[0, 1000]`); the reporter's totals only grow, in steps of the publish interval; and the final counts equal a sequential run on one thread.
+What to notice:
+
+- **Scenario 1.** On a fixed schedule, the wrong shutdown order loses the one event, and the right order keeps it.
+- **Scenario 2.** Worker 1 accepted all 1000 of its events while worker 0 was frozen.
+- **Scenario 3.** The reporter's totals only grow, in steps of the publish interval. The final counts equal a sequential run on one thread.
 
 ## 9. Common mistakes
 - **Checking for an empty ring before reading `done`.** The last events are lost (scenario 1).
-- **Treating "each stage is lock-free" as "the pipeline is lock-free".** A full ring and a frozen worker stall their producers, and a producer that waits cannot feed the other workers: with hash routing the whole pipeline soon stops (scenario 2 avoids this only by sending worker 1 events that worker 1 handles).
+- **Treating "each stage is lock-free" as "the pipeline is lock-free".** A full ring and a frozen worker stall their producers, and a producer that waits cannot feed the other workers. With hash routing the whole pipeline soon stops.
 - **Two threads for one ring.** The ring's single-producer rule is broken; the owner check, which is per ring, throws instead of corrupting the ring.
 - **Publishing nothing at exit.** The last events since the previous publication would be missing from the final snapshot; workers publish once more as they leave.
 - **Spinning while idle.** Idle workers and waiting producers use `Waiter`: a few spins, then yields, then 1 ms sleeps.

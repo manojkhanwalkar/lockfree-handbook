@@ -2,19 +2,51 @@
 
 Package `handbook.ex19_deque`. Source: `Demo.java` here, and the structure itself, `WorkStealingDeque.java`, in `handbook.common.structures` (example 20 reuses it).
 
+> **Before you start.** Level: advanced. Read first: [example 2](ex02_spsc.md) for the circular array, [example 11](ex11_treiber.md) for the CAS. Terms used: [CAS](glossary.md#cas), [volatile](glossary.md#volatile), [ABA](glossary.md#aba), [wait-free](glossary.md#wait-free), [linearization point](glossary.md#linearization-point). A *deque* is a queue with two ends.
+
 ## 1. What you will learn
 
-You will build the queue of tasks that one worker owns while other workers steal from it. The owner pushes and pops at one end, thieves take from the other end, and the two only compete when a single item is left. Progress guarantee: **mixed, per method**: `pop` and one `steal` attempt are wait-free, `push` is wait-free apart from the copy when the buffer grows, and a thief that retries after `Aborted` is lock-free. AMP chapter: 16.
+You will build the queue of tasks that one worker owns while other workers steal from it. The owner pushes and pops at one end, and thieves take from the other end. They compete only when a single item is left.
+
+**Progress guarantee:** mixed, per method.
+
+- `pop` and one `steal` attempt are wait-free.
+- `push` is wait-free; it takes longer when the buffer grows, because it copies the items.
+- A thief that retries after `Aborted` is lock-free.
+
+**AMP chapter:** 16.
 
 ## 2. The problem
 
-A work-stealing scheduler gives every worker its own queue of tasks. A worker that runs out of work looks into another worker's queue and takes a task. If each queue is guarded by one lock, a thief that holds the lock slows the owner on every push and pop, and the owner is the thread that should be fastest. The owner's operations are the common case; stealing is the rare case. A good deque makes the owner's work cheap and puts all the competition into one spot.
+In a work-stealing scheduler every worker has its own queue of tasks. A worker that runs out of work takes a task from another worker's queue. The owner uses its queue all the time; stealing is rare.
+
+With one lock per queue, a thief that holds the lock delays the owner, the very thread that should be fastest. Without any protection, the last item can be taken twice:
+
+| Step | Owner: `pop()` | Thief: `steal()` | Items |
+|---|---|---|---|
+| 1 | sees one item, X | | X |
+| 2 | | sees one item, X | X |
+| 3 | takes X | | |
+| 4 | | takes X too | |
+
+A good deque makes the owner's work cheap and puts all the competition into this one spot.
 
 ## 3. The idea
 
-Picture a stack of papers on a desk. The owner works from the top of the stack: newest paper first, which keeps the work warm in the cache. Colleagues who need work reach in from the *bottom* of the stack and take the oldest paper, which is usually the biggest job. The owner and a colleague only get in each other's way when there is exactly one paper left. Then they both grab it, and one single atomic step (a CAS) decides who keeps it. The loser walks away.
+Picture a stack of papers on a desk.
 
-Two indices run along a circular array: `bottom` (the owner's end, written only by the owner) and `top` (the thieves' end, moved only by CAS and only forward). Because `top` never goes back, a CAS on it cannot suffer ABA.
+- **The owner** works from the top: newest paper first, which is likely still in the processor's cache.
+- **Colleagues** who need work take the *bottom* paper: the oldest, which is often the biggest job.
+- **When exactly one paper is left**, both may grab it. One atomic step, a CAS, decides who keeps it. The loser walks away.
+
+In code, two indices run along a circular array. Careful with the names, which are upside down compared with the desk:
+
+| Index | Whose end | Written by | Direction |
+|---|---|---|---|
+| `bottom` | the owner's | only the owner | up and down |
+| `top` | the thieves' | anyone, only by CAS | only forward |
+
+Because `top` never goes back, a CAS on it cannot suffer from ABA.
 
 ## 4. Code structure
 
@@ -38,7 +70,11 @@ The class does not check which thread is the owner. Calling `push` or `pop` from
 
 ## 5. Code walkthrough
 
-**push.** Read `bottom` (only the owner writes it, so it cannot be stale) and `top`. If the array already holds `capacity` items, copy the live items `top..bottom-1` into an array twice as big and publish it with a volatile write. Then write the item and publish it with the volatile write of `bottom`.
+**push.**
+
+1. Read `bottom` (only the owner writes it, so it cannot be out of date) and `top`.
+2. If the array is full, copy the live items `top..bottom-1` into an array twice as big and publish that with a volatile write.
+3. Write the item, then publish it with the volatile write of `bottom`.
 
 ```java
   public void push(T item) {
@@ -109,7 +145,8 @@ The old array is left alone: a slow thief may still be reading it, and the item 
   }
 ```
 
-With more than one item left (`b > t`) there is nothing to compete for and `pop` returns at once. With exactly one (`b == t`) the owner CASes `top` like a thief would, and whatever the result `bottom` ends up at `t + 1`: the deque is empty either way.
+- **More than one item left** (`b > t`): there is nothing to compete for, and `pop` returns at once.
+- **Exactly one item left** (`b == t`): the owner tries the same CAS on `top` as a thief would. Whatever the result, the deque is empty afterwards, so `bottom` ends up at `t + 1`.
 
 **steal.** Read `top`, then `bottom`, then the buffer (the order matters), read the item, then CAS `top` forward.
 
@@ -171,22 +208,34 @@ If thief A's CAS came first, the owner's CAS would fail, `pop` would return `nul
 
 ## 7. Why it is correct
 
-**Linearization points** (the moment a call takes effect):
+**Where each call takes effect (linearization points).**
 
-- `push`: the volatile write `bottom = b + 1`. A new buffer, if needed, is published before it.
-- `pop` with more than one item left: the volatile write `bottom = b`. A thief reads `top` before `bottom`, so after this write it can no longer reach index `b`.
-- `pop` of the last item: the successful CAS on `top`. If the CAS fails, the thief's successful CAS took the item, and the `null` result takes effect just after it, inside the `pop` call. On an empty deque it is the read of `top` that showed `top > b`.
-- `steal` that returns `Stolen`: the successful CAS on `top`.
-- `steal` that returns `Aborted` or `Empty` takes nothing and has **no single point where the deque is certainly in a given state**. `Aborted` is the failed CAS: another thread moved `top` since this call read it, so the deque may well still hold items. `Empty` is the read of `bottom` that was not above the earlier read of `top`. It is exact, except that `pop` lowers `bottom` *before* its CAS: a thief that starts inside that window reports `Empty` although the owner is about to get the item (the demo shows it). So treat both as "this call took nothing". The tests check this with a model in which a stolen item must be the oldest, a popped item the newest, and `Empty` and `Aborted` are always allowed.
+| Call | Linearization point |
+|---|---|
+| `push` | the volatile write `bottom = b + 1`; a new buffer, if needed, is published before it |
+| `pop`, more than one item left | the volatile write `bottom = b`; a thief reads `top` before `bottom`, so after this write it can no longer reach index `b` |
+| `pop`, last item, CAS succeeds | that CAS on `top` |
+| `pop`, last item, CAS fails (returns `null`) | just after the thief's successful CAS that took the item, which lies inside the `pop` call |
+| `pop`, empty deque | the read of `top` that showed `top > b` |
+| `steal` returns `Stolen` | its successful CAS on `top` |
+| `steal` returns `Aborted` or `Empty` | no single point; see below |
+
+**What `Aborted` and `Empty` tell you.** Only that this call took nothing. There is no single instant at which the deque is certainly in a given state.
+
+- `Aborted` is a failed CAS: another thread moved `top` since this call read it. The deque may well still hold items.
+- `Empty` means that `bottom`, when read, was not above the `top` read earlier. That is exact, with one exception. `pop` lowers `bottom` *before* its CAS. A thief that looks inside that window reports `Empty` although the owner is about to get the item. The demo shows it.
+
+The tests use a matching model: a stolen item must be the oldest, a popped item the newest, and `Empty` and `Aborted` are always allowed.
 
 **Progress.**
 
-- `pop` is wait-free: no loop, and at most one CAS whose failure is not retried.
-- One `steal` attempt is wait-free for the same reason. A loop that retries after `Aborted` is lock-free: an abort means some other thread's CAS on `top` succeeded.
-- `push` has no retry loop and never waits for another thread. When the buffer is full it copies the live items, at most `maxCapacity` steps, so it is wait-free but not constant time.
-- The stall tests freeze thieves inside `steal`, and the owner inside `push` and inside `pop`, and check that the others still finish. A stall test can refute a progress claim; it cannot prove one.
+- `pop` is wait-free: no loop, and at most one CAS, whose failure is not retried.
+- One `steal` attempt is wait-free for the same reason. A loop that retries after `Aborted` is lock-free, because an abort means that another thread's CAS on `top` succeeded.
+- `push` has no retry loop and waits for nobody. When the buffer is full it copies the live items, at most `maxCapacity` steps. So it is wait-free, but not constant time.
 
-**Why a slow thief is safe.** Growing copies; it never moves or clears. A thief that read the old buffer still finds its item there, and its CAS on `top` succeeds only if nobody has taken that index. `top` only grows, so a stale `t` can never succeed.
+The stall tests freeze thieves inside `steal`, and the owner inside `push` and `pop`, and check that the others still finish. A stall test can refute a progress claim; it cannot prove one.
+
+**Why a slow thief is safe.** Growing copies the items; it never moves or clears them. A thief that read the old buffer still finds its item there. Its CAS on `top` succeeds only if nobody has taken that index, and since `top` only grows, an old `t` can never succeed.
 
 ## 8. Run it
 
@@ -214,11 +263,14 @@ every item was taken exactly once; the deque is empty
 OK
 ```
 
-Scenario 3 forces both ends of the last-item race with pause points, so it prints the same every run. The late thief's `Empty` is the window described in section 7. In scenario 4 the seed and the three numbers differ per run; they always add up: popped plus stolen is 200,000.
+What to notice:
+
+- **Scenario 3** forces the last-item race both ways with pause points, so it prints the same every run. The late thief's `Empty` is the window described in section 7.
+- **Scenario 4.** The seed and the three counts differ per run. Popped plus stolen is always 200,000.
 
 ## 9. Common mistakes
 
-- **Writing `bottom` with release order instead of volatile in `pop`.** The owner writes `bottom` and then reads `top`; a thief reads `top` and then `bottom`. With only release ordering the CPU may let the owner's read of `top` pass its own write of `bottom`, so both sides can read old values and both take the last item. On x86 the 20-round stress test (`everyItemIsTakenExactlyOnceOverManyRounds`) caught this weakening in 4 of 4 runs here (`item N taken 2`), because x86 lets a store pass a later load and a release store emits no fence. That catch is timing-dependent, not guaranteed, and on other hardware or JIT choices the window can be missed; jcstress (the optional extension in the build order) or an ARM machine is the real check.
+- **Writing `bottom` with release order instead of volatile in `pop`.** The owner writes `bottom` and then reads `top`. With only release order, the processor may do the read before the write becomes visible. Then owner and thief can both read old values and both take the last item. On x86 the 20-round stress test (`everyItemIsTakenExactlyOnceOverManyRounds`) caught this in 4 of 4 runs here (`item N taken 2`). That depends on timing and is not guaranteed; other hardware or compiler choices can miss it. The real check is jcstress (the optional extension in the build order) or an ARM machine.
 - **Reading `bottom` before `top` in `steal`.** The thief might see a `bottom` that is older than the owner's lowering of it.
 - **Reading the item after the CAS.** The owner may have reused the slot.
 - **Overwriting or clearing the old buffer when growing.** A slow thief reads it.
@@ -228,7 +280,7 @@ Scenario 3 forces both ends of the last-item race with pause points, so it print
 
 ## 10. When to use it
 
-The JDK has `ConcurrentLinkedDeque`, which is a lock-free deque but lets every thread work at both ends and pays for it. `ForkJoinPool` uses a work-stealing deque of this kind inside every worker. Prefer the JDK classes in real code; use this one to learn, or when you build a scheduler where one thread owns each queue (example 20).
+Prefer the JDK classes in real code. `ConcurrentLinkedDeque` is a lock-free deque that lets every thread work at both ends, and pays for that. `ForkJoinPool` uses a work-stealing deque of this kind inside every worker. Use this one to learn, or when you build a scheduler where one thread owns each queue (example 20).
 
 ## 11. Try it yourself
 

@@ -2,9 +2,17 @@
 
 Package `handbook.ex20_scheduler`. Classes: `StealingPool`, `Task`, `TerminationDetector`, `Workloads` (the two demo workloads) and `Demo`. It reuses `handbook.common.structures.WorkStealingDeque` (taught by [example 19](ex19_deque.md)).
 
+> **Before you start.** Level: advanced. Read first: [example 19](ex19_deque.md), the deque each worker uses. Terms used: [fetch-and-add](glossary.md#fetch-and-add), [lock-free](glossary.md#lock-free), [backoff](glossary.md#backoff), [pause point](glossary.md#pause-point), [stall test](glossary.md#stall-test).
+
 ## 1. What you will learn
 
-You will build a small fork/join pool. Every worker owns a deque of tasks; it runs its newest task first and, when it has nothing to do, steals the oldest task of a random victim. A parent task never waits for its children: it counts them, and the child that finishes last schedules the parent's continuation. The pool knows when a run is over by counting outstanding units, and the order of that counting is the pitfall of this example. Progress guarantee: **scheduling is lock-free** (the pieces are wait-free where the hardware provides fetch-and-add); task bodies are arbitrary code, and idle workers back off, then sleep 1 ms at a time (measured idle cost in section 8). AMP chapters: 16 and 18.
+You will build a small fork/join pool: a task may split into child tasks, and the results are combined when all children are done.
+
+- Every worker owns a deque of tasks and runs its newest task first. With nothing to do, it steals the oldest task of a random victim.
+- A parent never waits for its children. It counts them, and the child that finishes last schedules the parent's **continuation**, the step that combines the results.
+- The pool knows that a run is over by counting outstanding work. The order of that counting is the pitfall of this example.
+
+**Progress guarantee:** scheduling is lock-free, and its pieces are wait-free where the hardware provides fetch-and-add. Task bodies are arbitrary code and are not covered. Idle workers back off and then sleep 1 ms at a time (section 8 gives the measured cost). **AMP chapters:** 16 and 18.
 
 ## 2. The problem
 
@@ -13,13 +21,29 @@ A fork/join program splits work into tasks that split again. Two simple ways to 
 - **One shared queue** with a lock: every worker takes the lock for every task, so tiny tasks spend their time waiting for each other.
 - **A task that waits for its children** (`join`) blocks the worker thread. With a fixed number of workers, all of them can end up waiting for children that nobody is left to run.
 
-Per-worker deques fix the first problem (example 19). A continuation instead of a wait fixes the second. But then someone has to decide when everything is done, without a lock, and without declaring "done" a moment too early.
+Per-worker deques fix the first problem (example 19). A continuation instead of a wait fixes the second. But then someone must decide when *everything* is done, without a lock. That is easy to get wrong. Suppose a counter holds the number of outstanding pieces of work, and the last child finishes:
+
+| Step | Worker | Count | Caller |
+|---|---|---|---|
+| 1 | the last child is running | 1 | waits for zero |
+| 2 | child finished: subtract 1 | **0** | |
+| 3 | | 0 | sees zero, returns: "all done" |
+| 4 | schedules the parent's continuation: add 1 | 1 | already gone |
+
+The caller left before the results were combined.
 
 ## 3. The idea
 
-Think of a kitchen with several cooks. Each cook keeps a pile of tickets on their own counter and works the newest ticket first. A cook with an empty counter takes the *oldest* ticket from a random colleague, which is usually the biggest job. A ticket for "assemble the plate" cannot start before the three ingredient tickets are done, so nobody stands and waits: the plate ticket is simply put on a counter by whoever finishes the last ingredient.
+Think of a kitchen with several cooks.
 
-To know when the whole order is done, the kitchen keeps a count of tickets that are on a counter or in a cook's hand. The rule has two halves. A ticket is counted **before** it is put on a counter, so a cook can never finish a ticket nobody counted. And when a cook finishes a ticket that produces a new one (the plate), they count and place the new ticket **first** and cross out the old one **second**. Crossing out first would leave a moment where the count says zero while the plate is still to come.
+- Each cook keeps a pile of tickets and works the newest one first.
+- A cook with no tickets takes the *oldest* ticket from a random colleague, which is usually the biggest job.
+- The ticket "assemble the plate" cannot start before three ingredient tickets are done. Nobody stands and waits for that. Whoever finishes the last ingredient puts the plate ticket on their own pile.
+
+To know when the whole order is done, the kitchen counts the tickets that are on a pile or in a cook's hand. Two rules keep the count honest:
+
+1. **Count a ticket before you put it on a pile.** Otherwise a colleague could finish a ticket that nobody counted.
+2. **Count the new ticket before you cross out the old one.** When the last ingredient is done, first count and place the plate ticket, then cross out the ingredient. The other way round, the count is zero for a moment while the plate is still to come.
 
 ## 4. Code structure
 
@@ -31,13 +55,18 @@ To know when the whole order is done, the kitchen keeps a count of tickets that 
 | `Workloads` | Parallel merge sort and N-Queens as tasks. |
 | `Demo` | The sort, the queens, a failing task, and the termination pitfall forced with a pause point. |
 
-Uses from `handbook.common`: `Backoff` (idle workers and the waiting caller), `Config` (thread count, seeded random victims), `Hook` (pause points `pool.fork.beforePush` and `pool.finish.between`; the deques' own points work too) and `StallTest`, `Workers` in the demo and tests. Uses `common.structures.WorkStealingDeque` and its `Steal` result.
+From `handbook.common` it uses `Backoff` (idle workers and the waiting caller), `Config` (thread count, seeded random victims) and `Hook`. The pause points are `pool.fork.beforePush`, `pool.finish.beforePush` and `pool.finish.between`; those of the deques work too. The demo and tests add `StallTest` and `Workers`.
 
 A **unit** is one scheduled piece of work: a task body, or a task's continuation. A task with children is scheduled twice (body, then continuation); a leaf only once.
 
 ## 5. Code walkthrough
 
-**fork.** A child is counted twice before it is visible: in its parent's `pending` (so the parent cannot finish without it) and in the run's detector (so the run cannot end). Only then is it pushed on the worker's own deque, where a thief may take it at once.
+**fork.** Before a child is visible, it is counted in two places:
+
+- in its parent's `pending`, so the parent cannot finish without it;
+- in the run's detector, so the run cannot end.
+
+Only then is it pushed on the worker's own deque, where a thief may take it at once.
 
 ```java
     public void fork(Task child) {
@@ -65,7 +94,7 @@ A **unit** is one scheduled piece of work: a task body, or a task's continuation
     }
 ```
 
-**One unit.** The worker runs the body or the continuation. An exception (any `Throwable`) is recorded as the run's first failure; once a run has failed, later bodies are skipped, but the accounting below still happens, so the count reaches zero and the caller is not left waiting.
+**One unit.** The worker runs the body or the continuation. Any `Throwable` is recorded as the run's first failure. Once a run has failed, later bodies are skipped, but the accounting below still happens. So the count reaches zero and the caller is not left waiting.
 
 ```java
     private void runUnit(Task unit) {
@@ -101,7 +130,10 @@ A **unit** is one scheduled piece of work: a task body, or a task's continuation
     }
 ```
 
-**Who schedules the continuation.** `pending` starts at 1 (the body). `bodyFinished` takes the body's part away; `completed` takes a child's part away from its parent. Whoever brings a `pending` to zero is the one thread responsible for what comes next: for a task that forked, its continuation; for a leaf, telling its own parent.
+**Who schedules the continuation.** `pending` starts at 1, for the body. `bodyFinished` takes the body's part away. `completed` takes a child's part away from its parent. Whoever brings a `pending` to zero is the one thread responsible for what comes next:
+
+- for a task that forked: its continuation;
+- for a leaf: telling its own parent.
 
 ```java
     private Task bodyFinished(Task task) {
@@ -132,7 +164,7 @@ A **unit** is one scheduled piece of work: a task body, or a task's continuation
     }
 ```
 
-**The release order.** `next` is the continuation that the unit just produced, or null. It is counted and pushed first; the finished unit is released second. The `else` branch below is the pool; the `if` branch is the broken variant the demo and the tests use (package-private switch `brokenOrder`).
+**The release order.** `next` is the continuation that the unit just produced, or null. It is counted and pushed first; the finished unit is released second. That is the `else` branch below. The `if` branch is the broken variant, which only the demo and the tests switch on (`brokenOrder`).
 
 ```java
     private void release(Run run, Task next) {
@@ -170,7 +202,13 @@ A **unit** is one scheduled piece of work: a task body, or a task's continuation
     }
 ```
 
-**The worker loop and stealing.** Pop the own newest task; if there is none, take a root from the inbox or make one pass over the other workers, starting at a random one, and steal. A steal that returns `Aborted` lost a race, so work exists and the worker does not back off; `Empty` everywhere means it backs off, and after `IDLE_ROUNDS_BEFORE_SLEEP` (1,000) fruitless rounds in a row it sleeps 1 ms at a time until it finds work again (a worker that sleeps notices new work up to about a millisecond late).
+**The worker loop and stealing.** A worker looks for work in this order:
+
+1. Pop its own newest task.
+2. Take a root task from the inbox.
+3. Make one pass over the other workers, starting at a random one, and try to steal.
+
+An `Aborted` steal lost a race, so work exists and the worker does not back off. If every deque was `Empty`, it backs off. After 1,000 fruitless rounds in a row (`IDLE_ROUNDS_BEFORE_SLEEP`) it sleeps 1 ms at a time until it finds work again.
 
 ```java
         switch (victim.deque.steal()) {
@@ -187,7 +225,14 @@ A **unit** is one scheduled piece of work: a task body, or a task's continuation
         }
 ```
 
-**Waiting.** `invoke` first turns the timeout into a deadline (saturated at about 146 years, so a huge `Duration` cannot overflow or throw after the run started), claims the task with one CAS (two threads invoking the same root: exactly one wins, the other gets `IllegalStateException`), counts the root, puts it in the inbox and polls `detector.isDone()` (spinning with backoff first, then 1 ms sleeps). The caller never helps run tasks, so it is not one of the workers.
+**Waiting.** The caller of `invoke` does four things:
+
+1. It turns the timeout into a deadline. The deadline is capped at about 146 years, so a huge `Duration` cannot overflow or throw after the run has started.
+2. It claims the root task with one CAS. If two threads invoke the same root, exactly one wins, and the other gets an `IllegalStateException`.
+3. It counts the root and puts it in the inbox.
+4. It polls `detector.isDone()`, first spinning with backoff, then with 1 ms sleeps.
+
+The caller never helps to run tasks, so it is not one of the workers.
 
 ## 6. Picture it
 
@@ -221,21 +266,42 @@ With the wrong order, B releases C2 first and D reaches 0 while K is not yet cou
 
 **What each step decides (linearization points).**
 
-- `fork`: the deque push, its volatile write of `bottom`. Before it the child is already counted in `pending` and in the detector.
-- "A body is over": its decrement of `pending`. "A child is complete": its decrement of the parent's `pending`. Exactly one decrement reaches zero, so exactly one thread schedules the continuation (never two, never none).
-- "A run is finished": the release that brings the detector to zero. It is final only because every unit follows the counting rule: a unit is counted before it is visible, and a finished unit is released after the unit it produced was counted. With that rule the count is at least 1 for as long as any unit is queued, running, or about to be queued by a unit that is still counted.
-- Results written by a child are visible to the parent's continuation: the last child's decrement, the push and the pop or steal of the continuation are ordered volatile operations; and visible to the caller of `invoke`, because it reads the detector after the last release.
+| Event | Takes effect at |
+|---|---|
+| `fork` | the deque push, that is, its volatile write of `bottom`; the child is already counted in both places |
+| a body is over | its decrement of `pending` |
+| a child is complete | its decrement of the parent's `pending` |
+| the run is finished | the release that brings the detector to zero |
 
-**Progress, stated carefully.**
+**The continuation runs exactly once.** Exactly one decrement brings `pending` to zero. So exactly one thread schedules the continuation, never two and never none.
 
-- Wait-free where the hardware provides fetch-and-add: `TerminationDetector` (one fetch-and-add), `fork` (two fetch-and-adds and a push, apart from the copy when the deque grows) and the accounting after a unit.
-- Lock-free: the worker loop. A steal that returns `Aborted` means another thread's CAS on a deque succeeded. `invoke`'s submission is lock-free (the JDK queue's CAS loop), not wait-free.
-- Not covered: task bodies (arbitrary code) and the caller's wait. A continuation cannot run before all children did, so one stuck child holds back its ancestors: that is inherent to fork/join, not a defect of the pool.
-- A worker frozen inside a task body holds only that body: every task in its deque stays stealable. The stall test (`workerFrozenInsideTaskBodyDoesNotStopTheOthers`) freezes the root's worker after it forked 300 leaves and requires the other workers to finish them. It was proven honest by wrapping `runUnit` in `synchronized (StealingPool.this)` in a scratch copy: the test then fails with `the other workers did not finish the frozen worker's queued tasks`. It cannot show that the frozen worker's own current task makes progress (nothing can), and a stall test can refute a progress claim but never prove one.
+**Zero really means finished.** A unit is counted before it is visible. A finished unit is released only after the unit it produced was counted. So the count is at least 1 as long as any unit is queued, running, or about to be queued by a unit that is still counted.
 
-**The deque never overflows at a release.** `release` pushes the continuation without a fallback. A unit came from a pop (one slot freed), a steal or the inbox (the deque was empty then); if it forked children, its continuation exists only after all of them finished, and thieves take the oldest item first, so by then the deque is empty. A `fork` can overflow, because it runs while the body is still holding children in the deque; that is the `maxQueuedPerWorker` limit, and it fails the run cleanly (the counts are taken back).
+**Results are visible where they are needed.** The last child's decrement, the push of the continuation and its pop or steal are ordered volatile operations. So the continuation sees what the children wrote. The caller of `invoke` sees the results because it reads the detector after the last release.
 
-**Failures.** After each unit the worker clears its interrupt flag (a body that catches `InterruptedException` and restores the flag would otherwise make the idle sleep fail at once, a busy loop, and break the next run's sleeps), and an error inside the accounting itself (for example in a push) is recorded as the run's failure, with the counts taken back, so the worker survives and a failed run cannot poison the next one. The first failure of a run is kept; later bodies and continuations are skipped, but their accounting still runs. So an exception reaches the caller as a `CompletionException` and cannot leave the count above zero. A timeout or an interrupt cancels the run in the same way. A body already running cannot be stopped.
+### Progress, stated carefully
+
+- **Wait-free where the hardware provides fetch-and-add:** `TerminationDetector` (one fetch-and-add), `fork` (two fetch-and-adds and a push, apart from the copy when the deque grows), and the accounting after a unit.
+- **Lock-free:** the worker loop, because a steal that returns `Aborted` means that another thread's CAS on a deque succeeded. Submitting through `invoke` is lock-free too, not wait-free: the JDK queue it uses has a CAS loop.
+- **Not covered:** task bodies and the caller's wait. A continuation cannot run before all children did, so one stuck child holds back its ancestors. That is inherent to fork/join, not a defect of the pool.
+
+A worker frozen inside a task body holds only that body; every task in its deque can still be stolen. The stall test `workerFrozenInsideTaskBodyDoesNotStopTheOthers` freezes the root's worker after it forked 300 leaves and requires the other workers to finish them. To check the test itself, `runUnit` was wrapped in `synchronized (StealingPool.this)` in a scratch copy. The test then failed with `the other workers did not finish the frozen worker's queued tasks`. The test cannot show that the frozen worker's own task makes progress; nothing can. And a stall test can refute a progress claim but never prove one.
+
+### Limits and failures
+
+**The deque never overflows at a release.** `release` pushes the continuation without a fallback, and that is safe:
+
+- A unit that was popped freed one place. A unit that was stolen or came from the inbox arrived when the worker's deque was empty.
+- A task's continuation exists only after all its children finished. Thieves take the oldest item first, so by then the deque is empty.
+
+A `fork` can overflow, because it runs while the body still has children in the deque. That is the limit `maxQueuedPerWorker`. It fails the run cleanly: the counts are taken back.
+
+**A failure ends the run, not the pool.**
+
+- The first failure of a run is kept. Later bodies and continuations are skipped, but their accounting still runs. So the exception reaches the caller as a `CompletionException`, and the count cannot stay above zero.
+- An error inside the accounting itself, for example in a push, is recorded as the run's failure too, with the counts taken back. The worker survives, and the next run is not affected.
+- After each unit the worker clears its interrupt flag. Otherwise a body that restores the flag would make every idle sleep fail at once: a busy loop, also in the next run.
+- A timeout or an interrupt cancels the run in the same way. A body that is already running cannot be stopped.
 
 ## 8. Run it
 
@@ -279,16 +345,25 @@ OK
 
 What to notice:
 
-- "Tasks run" counts units: bodies and continuations. The totals (382 and 530) are the same on every run; how they are spread over the workers, and the stolen and lost-steal numbers, differ per run. Stolen units are a small part of the total: most tasks are run by the worker that forked them. A "lost steal" is a steal that lost the CAS race for the same item (the `Aborted` result of example 19).
+- "Tasks run" counts units: bodies and continuations. The totals (382 and 530) are the same on every run. How they are spread over the workers differs, and so do the stolen and lost-steal numbers.
+- Stolen units are a small part of the total: most tasks are run by the worker that forked them. A "lost steal" is the `Aborted` result of example 19.
 - The demo prints no timings: it does not measure a speed-up, and none is claimed.
-- Scenario 4 is forced with the pause point `pool.finish.between` on a one-worker pool, so it prints the same every run. The worker is frozen at the moment the last child has brought the parent's count to zero and the continuation is being scheduled. With the right order the count there is 2 (the finished child and the new continuation) and `invoke` cannot return. With the wrong order it is 0, and `invoke` returns while the continuation has not run.
+- Scenario 4 is forced with the pause point `pool.finish.between` on a one-worker pool, so it prints the same every run. The worker is frozen when the last child has finished and the continuation is being scheduled. With the right order the count there is 2 (the finished child and the new continuation), and `invoke` cannot return. With the wrong order it is 0, and `invoke` returns while the continuation has not run.
 
-**What an idle pool costs.** After 1,000 fruitless rounds a worker sleeps 1 ms at a time instead of backing off in microseconds. Measured on an 8-CPU Linux machine (JDK thread CPU time, a 5 s window after 2 s of idleness, two runs): 1 worker 4%, 4 workers 9%, 8 workers 12 to 13% of one core. With backoff only, the same pools used 62% (4 workers) and 124% (8 workers). The number depends on the machine and the JVM, it is not zero, and a sleeping worker notices new work up to about 1 ms late. The JDK's `ForkJoinPool` parks idle workers and uses almost nothing.
+**What an idle pool costs.** Measured on an 8-CPU Linux machine (JDK thread CPU time over 5 s, after 2 s of idleness, two runs), in percent of one core:
+
+| Workers | With the 1 ms sleeps | With backoff only |
+|---|---|---|
+| 1 | 4% | not measured |
+| 4 | 9% | 62% |
+| 8 | 12 to 13% | 124% |
+
+The numbers depend on the machine and the JVM. The cost is not zero, and a sleeping worker notices new work up to about 1 ms late. The JDK's `ForkJoinPool` parks idle workers and uses almost nothing.
 
 ## 9. Common mistakes
 
-- **Releasing the finished unit before counting the continuation.** The count touches zero, `invoke` returns early, and the combine step is lost or runs after the caller has read a half-built result. `releasingBeforeCountingTouchesZeroAndInvokeReturnsTooEarly` shows it deterministically, and `countingTheContinuationBeforeReleasingKeepsTheCountAboveZero` fails if the pool takes the broken order.
-- **Counting a child after it is visible.** A thief can finish the child before the parent counted it, and the count can reach zero (or go negative) while the parent still forks. `childIsCountedBeforeItBecomesVisible` freezes `fork` between counting and pushing and checks the count (2: the root's body and the child).
+- **Releasing the finished unit before counting the continuation.** The count touches zero and `invoke` returns early. The combine step is lost, or it runs after the caller has read a half-built result. `releasingBeforeCountingTouchesZeroAndInvokeReturnsTooEarly` shows this every time. `countingTheContinuationBeforeReleasingKeepsTheCountAboveZero` fails if the pool takes the broken order.
+- **Counting a child after it is visible.** A thief can finish the child before the parent counted it. The count can then reach zero, or go negative, while the parent still forks. `childIsCountedBeforeItBecomesVisible` freezes `fork` between counting and pushing and checks the count (2: the root's body and the child).
 - **Letting a task body wait for its children.** With a fixed number of workers every worker can end up waiting. Fork and return; combine in `onChildrenDone`.
 - **Forgetting the accounting on failure.** Skipping the decrements when a task throws leaves the count above zero and the caller waiting for ever. The pool catches `Throwable` and keeps the accounting; `exceptionInChildReachesTheCallerAndThePoolKeepsWorking` and `errorInTaskReachesTheCallerToo` check it, each with a timeout.
 - **Forking after the body returned, or from another thread.** `fork` throws `IllegalStateException`: the deque has one owner.

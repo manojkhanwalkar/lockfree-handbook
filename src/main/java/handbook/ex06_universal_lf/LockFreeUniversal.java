@@ -133,17 +133,17 @@ public final class LockFreeUniversal<S> {
    * whatever its type (an {@link Error} or a sneaky checked exception included): it belongs to the
    * owner, not to the thread that replays. The caller's own throwable propagates unchanged.
    *
-   * <p>A {@link VirtualMachineError} (stack or memory exhausted) is the exception to this: it says
+   * <p>A {@link VirtualMachineError} (stack or memory exhausted) is different: it normally says
    * something about the thread that replays, not about the operation. It always reaches the calling
-   * thread, whose copy may be incomplete from then on, so its later calls are refused. Other
-   * threads are not affected.
+   * thread, whose copy may be incomplete from then on, so its later calls are refused. An operation
+   * that itself needs too much stack or memory does this to every thread that replays it.
    *
    * @param op the operation on the sequential object, deterministic, not {@code null}
    * @param <R> the result type
    * @return what {@code op} returned when replayed at its log position, possibly {@code null}
    * @throws NullPointerException if {@code op} is {@code null}
    * @throws IllegalStateException if an earlier call by this thread ended in a {@link
-   *     VirtualMachineError}
+   *     VirtualMachineError} while it replayed operations
    */
   public <R> R apply(Function<S, R> op) {
     Objects.requireNonNull(op, "op");

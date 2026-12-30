@@ -120,7 +120,7 @@ Notice that the bound is reached but not passed, and the slow thread needs fewer
 - **Not announcing first.** Without the announcement helpers have nothing to help, and a call can lose every race.
 - **Setting `seq` before `next`.** A reader could see a position whose link is still empty and fail on the replay.
 - **Proposing a node already in the log.** The same operation would run twice. Check `seq == 0` first.
-- **Forgetting the retained log.** An idle thread keeps its old replay position, so the log behind it cannot be collected. Memory grows until every thread has called `apply` again; only then can the garbage collector take the old part of the log.
+- **Forgetting the retained log.** An idle thread keeps its old replay position, so the log behind it cannot be collected. Memory grows until every thread has called `apply` again; only then can the garbage collector take the old part of the log. A thread whose copy was closed (section 7) cannot call again, so from then on the log is kept from its position onwards.
 - **Non-deterministic operations.** Each thread runs every operation on its own copy; random or time-based operations give different copies.
 - **Counting the bound as a time bound.** It limits loop iterations, not the length of the replay.
 

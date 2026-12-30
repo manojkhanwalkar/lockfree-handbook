@@ -177,16 +177,17 @@ public final class WaitFreeUniversal<S, R> {
    *
    * <p><b>If {@code op} throws,</b> the throwable reaches its caller only; other threads drop it
    * when they replay the operation. A {@link VirtualMachineError} (stack or memory exhausted) is
-   * different: it says something about the thread that replays, not about the operation. It always
-   * reaches the calling thread, whose copy may be incomplete from then on, so its later calls are
-   * refused. Other threads are not affected.
+   * different: it normally says something about the thread that replays, not about the operation.
+   * It always reaches the calling thread, whose copy may be incomplete from then on, so its later
+   * calls are refused. An operation that itself needs too much stack or memory does this to every
+   * thread that replays it.
    *
    * @param me this thread's number, {@code 0 <= me < n}
    * @param op a deterministic operation on a private copy of the state
    * @return the result {@code op} gave on the state as it was at its place in the log
    * @throws IllegalArgumentException if {@code me} is out of range
    * @throws IllegalStateException if an earlier call by thread {@code me} ended in a {@link
-   *     VirtualMachineError}
+   *     VirtualMachineError} while it replayed operations
    */
   public R apply(int me, Function<S, R> op) {
     if (me < 0 || me >= count) {

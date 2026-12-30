@@ -23,7 +23,7 @@ Two threads must agree on one value, for example "which of us owns this job". Wi
 | 5 | | looks at the other slot: 200 |
 | 6 | | decides 100, the smaller one |
 
-They disagree. Cleverer protocols with only reads and writes also fail: there is always a bad schedule. A lock would fix it, but then one stalled thread stops the other.
+They disagree. Cleverer protocols that only read and write, and never wait, also fail: there is always a bad schedule. A lock would fix it, but then one stalled thread stops the other.
 
 So the question is: **which atomic operations are strong enough to agree without waiting, and for how many threads?**
 

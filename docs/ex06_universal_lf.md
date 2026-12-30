@@ -2,19 +2,34 @@
 
 Package `handbook.ex06_universal_lf`. Source: `LockFreeUniversal.java`, `UniversalQueue.java`, `UniversalMap.java`, `Demo.java`.
 
+> **Before you start.** Level: core. Read first: [example 5](ex05_consensus.md). Terms used: [consensus](glossary.md#consensus), [CAS](glossary.md#cas), [node](glossary.md#node), [lock-free](glossary.md#lock-free), [linearization point](glossary.md#linearization-point).
+
 ## 1. What you will learn
 
-You will turn any ordinary, single-threaded Java object into one many threads can share, without locks and without writing a new algorithm for it. Progress guarantee: **lock-free** (not wait-free; example 7 adds that). AMP chapter: 6.
+You will turn an ordinary, single-threaded Java object into one that many threads can share. You need no locks and no new algorithm for each object.
+
+**Progress guarantee:** lock-free, not wait-free; example 7 adds that. **AMP chapter:** 6.
 
 ## 2. The problem
 
-Wrapping an `ArrayDeque` or `TreeMap` in `synchronized` is easy, but a thread descheduled inside the lock stops everyone. Designing a lock-free version of each structure by hand (examples 11 and 13) is hard and different every time. Can one construction do it for every deterministic object?
+You have an `ArrayDeque` or a `TreeMap` and want to share it between threads. If two threads change it at the same time without protection, its internal pointers and counters can end up inconsistent.
+
+- **Wrapping it in `synchronized`** is easy. But a thread that stalls inside the lock stops everyone.
+- **Designing a lock-free version by hand** (examples 11 and 13) is hard, and different for every structure.
+
+Is there one construction that works for every object? There is, if the object is **deterministic**: the same operations in the same order always give the same results.
 
 ## 3. The idea
 
-Think of a shared diary. Instead of everyone editing one page, each person only *appends* a line saying what they did ("push 5", "poll"). The order of lines is the order of events. Everyone keeps a private copy of the object and reads the diary from where they stopped, doing each line on their own copy. Because everyone replays the same lines in the same order, every copy agrees.
+Think of a shared diary. Nobody edits a common page. Instead:
 
-The only shared decision is "which line comes next". Each diary line holds a one-shot consensus cell (`OneShotCas`, shared with example 7): the first candidate proposed there wins for everybody.
+1. Each person only *appends* a line that says what they did: "push 5", "poll".
+2. Everyone keeps a private copy of the object.
+3. To catch up, you read the diary from where you stopped, and do each line on your own copy.
+
+Everyone replays the same lines in the same order. So every copy agrees.
+
+The diary is the **log**, a linked list of operations. The only thing the threads must agree on is "which line comes next". For that, each line holds a one-shot consensus cell (`OneShotCas`, shared with example 7): the first candidate proposed there wins for everybody.
 
 ## 4. Code structure
 
@@ -76,9 +91,11 @@ Uses `handbook.common.structures.OneShotCas` (the per-node successor consensus, 
     }
 ```
 
-Each thread keeps its copy and position in a `ThreadLocal`, so a call replays only the nodes added since that thread's previous call (a test counts operation runs to prove it). A thread's first call replays the whole log. `next.seq` is written after the predecessor's `next` is decided, so a node is never numbered before it is linked; all writers write the same number.
+Three details:
 
-A thread that runs out of stack or memory while it replays may leave its copy half updated. That error is always passed on, and the thread's later calls are refused: a clear failure is better than answers from a wrong copy.
+- **Cost of a call.** Each thread keeps its copy and its position in a `ThreadLocal`. So a call replays only the nodes added since that thread's previous call; a test counts the operation runs to check this. A thread's first call replays the whole log.
+- **Numbering.** `next.seq` is written after the predecessor's `next` is decided. So a node is never numbered before it is linked. Several threads may write the number, but they all write the same one.
+- **Running out of memory or stack.** If this happens to a thread during a replay, its copy may be half updated. The error is always passed on, and the thread's later calls are refused. A clear failure is better than answers from a wrong copy.
 
 ## 6. Picture it
 
@@ -102,11 +119,15 @@ replay n1, return                      replay n1 (not mine), loop
 
 ## 7. Why it is correct
 
-*Linearization point:* the successful `decide` that makes a call's node the successor of the last node. Every thread replays that node at that position, even if its owner freezes before replaying (the stall test dequeues the frozen thread's item from another thread).
+**Where a call takes effect (linearization point).** The successful `decide` that makes the call's node the successor of the last node. Every thread replays that node at that position, even if its owner freezes before replaying it. The stall test shows this: another thread dequeues the frozen thread's item.
 
-*Why results agree:* each `next` is decided once, so there is one chain. Operations are deterministic and each copy replays the same prefix, so a copy at position *p* equals the sequential object after the first *p* operations. An operation's result is computed at its own position, so it is exactly the sequential result.
+**Why the results agree.**
 
-*Progress:* `decide` is one CAS with no loop. A thread repeats its loop only after the log grew by a node some other thread placed, so some call always finishes (lock-free). One thread can still lose the race for the end of the log again and again, so it is not wait-free. Nobody waits for a frozen thread: its node is already in the log.
+1. Each `next` is decided once, so there is one chain.
+2. Operations are deterministic, and every copy replays the same chain from the start. So a copy at position *p* equals the sequential object after the first *p* operations.
+3. An operation's result is computed at its own position. So it is exactly the sequential result.
+
+**Progress: lock-free.** `decide` is one CAS with no loop. A thread repeats its own loop only after the log grew by a node that some other thread placed. So some call always finishes. One thread can still lose the race for the end of the log again and again, so this is not wait-free. Nobody waits for a frozen thread, whose node is either already in the log or not needed by anyone.
 
 ## 8. Run it
 
@@ -128,18 +149,25 @@ victim released and finished
 OK
 ```
 
-Notice that scenario 3's other thread dequeues "frozen" while the victim is still frozen: the operation took effect at its `decide`. (Seed, thread count and item counts depend on your machine; the run above used `taskset -c 0`.)
+What to notice: in scenario 3 the other thread dequeues "frozen" while the victim is still frozen. The victim's operation took effect at its `decide`. The seed, the thread count and the item counts depend on your machine; the run above used `taskset -c 0`.
 
 ## 9. Common mistakes
 
 - **Replaying from the root on every call.** Cost grows with the whole history; keep the position between calls.
-- **Operations that are not deterministic or touch outside state** (clocks, random numbers, a shared list). Replicas then diverge. Operations run once per thread that replays them.
-- **Numbering a node before it is linked.** Here `seq` is diagnostic only (no decision reads it), so the order is a tidiness rule and a test pins it. It matters in designs that find the end of the log by sequence number, such as example 7's head array: a thread that sees a number but cannot find the node breaks, so set `next` first, `seq` after.
-- **Letting an idle thread hold its position.** Its old position keeps the log behind it reachable. Here the instance also keeps `root`, so the log is never collected at all: memory grows with every operation ever applied (a snapshot-based variant could trim it; this example does not).
+- **Operations that are not deterministic or touch outside state** (clocks, random numbers, a shared list). Every thread that replays an operation runs it again, so the copies would drift apart.
+- **Numbering a node before it is linked.** Here `seq` is only for diagnosis and no decision reads it, so the order is a tidiness rule, pinned by a test. It matters in designs that find the end of the log by number, such as example 7. There, a thread that sees a number but cannot find the node breaks. So set `next` first, `seq` after.
+- **Forgetting that the log grows.** An idle thread's old position keeps the log behind it reachable. Here the instance also keeps `root`, so the log is never collected at all: memory grows with every operation ever applied. A variant that takes snapshots could trim the log; this example does not.
 
 ## 10. When to use it
 
-Never for production: every thread keeps a full copy of the object, reads are logged and replayed like writes, the log is never trimmed, and a call costs time proportional to what others added since it last ran. Prefer `ConcurrentLinkedDeque`, `ConcurrentSkipListMap` or `ConcurrentHashMap`. Use this to see that lock-free is *possible* for any object, and what it costs. Per-slot padding does not apply: there is no per-thread array, each replica is its own heap object.
+Never in production:
+
+- every thread keeps a full copy of the object;
+- reads are logged and replayed like writes;
+- the log is never trimmed;
+- a call costs time proportional to what others added since this thread's last call.
+
+Prefer `ConcurrentLinkedDeque`, `ConcurrentSkipListMap` or `ConcurrentHashMap`. Use this example to see that lock-free is *possible* for any deterministic object, and what it costs.
 
 ## 11. Try it yourself
 

@@ -9,6 +9,8 @@ on:
   schedule:
     - cron: "47 1 * * *"
   workflow_dispatch:
+  push:
+    branches: [ci/acceptance-2] # TEMPORARY trial trigger, removed before merge
 
 permissions:
   contents: read

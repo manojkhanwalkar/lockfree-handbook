@@ -22,6 +22,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 class LockFreeUniversalTest {
@@ -367,5 +368,36 @@ class LockFreeUniversalTest {
         1,
         new LockFreeUniversal<AtomicLong>(AtomicLong::new, Hook.NONE)
             .apply(AtomicLong::incrementAndGet));
+  }
+
+  @Test
+  void exhaustedReplayerIsToldAndItsCopyIsNotUsedAgain() throws Exception {
+    var q = new LockFreeUniversal<ArrayDeque<Integer>>(ArrayDeque::new);
+    Thread replayer = Thread.currentThread();
+    Function<ArrayDeque<Integer>, Integer> op =
+        d -> {
+          if (Thread.currentThread() == replayer) {
+            // Stands for a replayer that is almost out of stack; the owner's run succeeds.
+            throw new StackOverflowError("replayer only");
+          }
+          d.addLast(7);
+          return d.size();
+        };
+    var owner = new AtomicReference<Object>();
+    Thread t = new Thread(() -> owner.set(q.apply(op)));
+    t.setDaemon(true);
+    t.start();
+    t.join(5_000);
+    assertEquals(1, owner.get());
+    // Swallowing the error would answer from a copy that misses the 7.
+    assertThrows(StackOverflowError.class, () -> q.apply(ArrayDeque::size));
+    var refused = assertThrows(IllegalStateException.class, () -> q.apply(ArrayDeque::size));
+    assertTrue(refused.getCause() instanceof StackOverflowError);
+    var other = new AtomicReference<Object>();
+    Thread t2 = new Thread(() -> other.set(q.apply(ArrayDeque::size)));
+    t2.setDaemon(true);
+    t2.start();
+    t2.join(5_000);
+    assertEquals(1, other.get(), "the other thread's copy is not affected");
   }
 }

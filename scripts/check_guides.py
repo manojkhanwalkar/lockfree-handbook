@@ -3,7 +3,8 @@
 
 Every ```java fence in docs/exNN_name.md must occur, line for line, in that example's sources, its
 tests or handbook.common. Indentation, blank lines and comments are ignored (a guide may trim
-comments); a line with "..." marks left-out code, so the parts around it are matched separately.
+comments); a line with "..." marks left-out code: the parts around it must occur in one file, in
+this order. A fence that is not closed on its own line is reported too.
 
 Usage: check_guides.py [ROOT]
 Exit 0 if every excerpt matches, 1 otherwise.
@@ -12,7 +13,8 @@ import re
 import sys
 from pathlib import Path
 
-FENCE = re.compile(r"^```java\n(.*?)^```", re.S | re.M)
+FENCE = re.compile(r"^```java\n(.*?)^```$", re.S | re.M)
+OPENER = re.compile(r"^[ \t]*```+[ \t]*java\b", re.M)
 # A string literal is kept (it may contain "//"); comments are dropped.
 COMMENT = re.compile(r'("(?:\\.|[^"\\\n])*")|//[^\n]*|/\*.*?\*/', re.S)
 GAP = re.compile(r"^\s*(?://\s*)?\.\.\.")
@@ -42,16 +44,34 @@ def sources(root, example):
             yield "\n" + "\n".join(code_lines(path.read_text(encoding="utf-8"))) + "\n"
 
 
+def in_order(parts, text):
+    """True if every part occurs in the text, each after the one before it."""
+    at = 0
+    for part in parts:
+        block = "\n" + "\n".join(part) + "\n"
+        at = text.find(block, at)
+        if at < 0:
+            return False
+        at += len(block) - 1
+    return True
+
+
 def problems(root):
     found = []
     for guide in sorted((root / "docs").glob("ex[0-9][0-9]_*.md")):
         text = guide.read_text(encoding="utf-8")
         files = list(sources(root, guide.stem))
-        for fence in FENCE.finditer(text):
-            for segment in segments(fence.group(1)):
-                if not any("\n" + "\n".join(segment) + "\n" in f for f in files):
-                    line = text[: fence.start()].count("\n") + 1
-                    found.append(f"{guide.name}:{line}: not in the code: {segment[0]} (+{len(segment) - 1} lines)")
+        fences = list(FENCE.finditer(text))
+        openers = len(OPENER.findall(text))
+        if openers != len(fences):
+            found.append(f"{guide.name}: {openers} Java fences opened, {len(fences)} readable (fence lines must be bare)")
+        for fence in fences:
+            parts = segments(fence.group(1))
+            if not any(in_order(parts, f) for f in files):
+                line = text[: fence.start()].count("\n") + 1
+                lost = next((p[0] for p in parts if not any(in_order([p], f) for f in files)), None)
+                why = f"not in the code: {lost}" if lost else "its parts are not in one file in this order"
+                found.append(f"{guide.name}:{line}: {why}")
     return found
 
 

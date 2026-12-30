@@ -186,6 +186,16 @@ class GuideTests(unittest.TestCase):
     def test_text_inside_a_string_is_compared(self):
         self.assertEqual(len(self.found('log("// something else");\n')), 1)
 
+    def test_parts_must_come_from_one_file_in_order(self):
+        self.assertIn("in this order", self.found("step(2);\n...\nstep(1);\n")[0])
+
+    def test_fences_that_cannot_be_read_are_reported(self):
+        root = tree({J + "ex13_msqueue/Queue.java": self.CODE, "docs/ex13_msqueue.md": ""})
+        guide = root / "docs/ex13_msqueue.md"
+        for text in ("```java\nnope();\n", "```java\nnope();```\n", "```java \nnope();\n```\n", "  ```java\n  nope();\n  ```\n"):
+            guide.write_text(text)
+            self.assertEqual(len(check_guides.problems(root)), 1, text)
+
     def test_every_guide_in_the_repository_shows_the_real_code(self):
         self.assertEqual(check_guides.problems(Path(__file__).resolve().parents[2]), [])
 

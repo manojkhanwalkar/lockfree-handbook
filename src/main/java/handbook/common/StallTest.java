@@ -206,10 +206,16 @@ public final class StallTest {
     // Clear a pending interrupt so every victim is still joined, then restore it.
     boolean wasInterrupted = Thread.interrupted();
     for (Thread t : threads) {
-      try {
-        t.join(timeout);
-      } catch (InterruptedException e) {
-        wasInterrupted = true;
+      long end = System.nanoTime() + timeout.toNanos();
+      long left = timeout.toNanos();
+      while (left > 0 && t.isAlive()) {
+        try {
+          t.join(Duration.ofNanos(left));
+        } catch (InterruptedException e) {
+          // Keep waiting: a victim we stop waiting for would be reported as stuck.
+          wasInterrupted = true;
+        }
+        left = end - System.nanoTime();
       }
     }
     if (wasInterrupted) {

@@ -32,7 +32,7 @@ Think of a single shared pen at a signing desk. With a **lock**, whoever holds t
 | `StablePair` | Obstruction-free consistent read of two volatile fields with version numbers (single writer per field). |
 | `Demo` | Freezes one thread in each counter, then a contended run and a starved pair read. |
 
-From `handbook.common` it uses `Hook` (pause points) `StallTest` (`Gate` freezes a thread at a point, `othersFinish` checks that the rest carry on), `Workers`, `Config` and `Stopwatch`.
+From `handbook.common` it uses `Hook` (pause points), `StallTest` (`Gate` freezes a thread at a point, `othersFinish` checks that the rest carry on), `Workers`, `Config` and `Stopwatch`.
 
 The pause points are `lock.held`, `cas.beforeCas`, `fai.beforeAdd`, `pair.midCollect` and `pair.betweenCollects`.
 

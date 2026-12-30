@@ -53,13 +53,21 @@ Uses `handbook.common.structures.OneShotCas` (the per-node successor consensus, 
       // own operation cannot make us replay the node twice.
       replica.position = next;
       last = next;
-      if (next == mine) {
-        // Our node: its result is what the caller gets. A RuntimeException propagates.
-        return op.apply(replica.state);
-      }
       try {
+        if (next == mine) {
+          // Our node: its result is what the caller gets.
+          return op.apply(replica.state);
+        }
         var unused = next.op.apply(replica.state); // result belongs to the owner
+      } catch (VirtualMachineError e) {
+        // THIS thread ran out of stack or memory, perhaps halfway through the operation. Our copy
+        // may now differ from the others, so it must not be used again.
+        replica.broken = e;
+        throw e;
       } catch (Throwable e) {
+        if (next == mine) {
+          throw e;
+        }
         // The same throwable happened on the owner's replica and went to the owner (also an
         // Error or a sneaky checked exception). It must not escape into this unrelated call.
         // Replicas stay identical because the operation is deterministic: nothing to do.
@@ -69,6 +77,8 @@ Uses `handbook.common.structures.OneShotCas` (the per-node successor consensus, 
 ```
 
 Each thread keeps its copy and position in a `ThreadLocal`, so a call replays only the nodes added since that thread's previous call (a test counts operation runs to prove it). A thread's first call replays the whole log. `next.seq` is written after the predecessor's `next` is decided, so a node is never numbered before it is linked; all writers write the same number.
+
+A thread that runs out of stack or memory while it replays may leave its copy half updated. That error is always passed on, and the thread's later calls are refused: a clear failure is better than answers from a wrong copy.
 
 ## 6. Picture it
 

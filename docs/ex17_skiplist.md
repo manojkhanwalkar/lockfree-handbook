@@ -246,25 +246,25 @@ java -cp target/classes handbook.ex17_skiplist.Demo
 ```
 
 ```
-handbook.seed=-6854709606103991563 (replay with -Dhandbook.seed=-6854709606103991563)
-handbook.threads=8, seed -6854709606103991563
+handbook.seed=7903488875604173688 (replay with -Dhandbook.seed=7903488875604173688)
+handbook.threads=8, seed 7903488875604173688
 == Scenario 1: levels and search cost ==
-level 3: [3, 4, 11, 13, 21, 22]
-level 2: [3, 4, 5, 11, 13, 21, 22, 24]
-level 1: [2, 3, 4, 5, 7, 11, 12, 13, 17, 19, 20, 21, 22, 24]
+level 3: [2, 23]
+level 2: [1, 2, 6, 7, 9, 17, 23]
+level 1: [1, 2, 6, 7, 8, 9, 11, 12, 16, 17, 20, 22, 23]
 level 0: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
 1024 keys: a search steps over 8.3 nodes on average; the plain list of example 15 steps over about n/2 = 512
 == Scenario 2: an adder is frozen between its levels ==
 adder linked 5 at the bottom and froze: contains(5)=true, level 1=[1, 9], level 0=[1, 5, 9]
 after remove(5) and release: add returned true, level 1=[1, 9], level 0=[1, 9]
 == Scenario 3: 8 threads, 64 keys ==
-400000 operations: every key's adds minus removes matches contains; 30 keys present; marked nodes still linked at rest: 0
+400000 operations: every key's adds minus removes matches contains; 37 keys present; marked nodes still linked at rest: 0
 == Scenario 4: 8 threads drain 2000 keys ==
 2000 keys removed, each exactly once; the set is empty: true
 OK
 ```
 
-Scenario 1 prints the levels of 24 keys and the average number of nodes a search steps over in a 1,024-key list (about 8 here) against the `n / 2 = 512` of example 15's list. Scenario 2 shows 5 in the set (`contains(5)=true`) while level 1 does not list it yet. The seed, the shape of the levels and the key count in scenario 3 differ per run.
+Scenario 1 prints the levels of 24 keys and the average number of nodes a search steps over in a 1,024-key list (8.3 here) against the `n / 2 = 512` of example 15's list. Scenario 2 shows 5 in the set (`contains(5)=true`) while level 1 does not list it yet. The seed, the shape of the levels and the key count in scenario 3 differ per run.
 
 ## 9. Common mistakes
 

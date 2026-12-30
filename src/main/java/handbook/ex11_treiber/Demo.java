@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
 
 /** Runs the Treiber stack: one forced CAS failure and retry, then a mixed multi-thread load. */
 public final class Demo {
@@ -22,9 +23,38 @@ public final class Demo {
    * @param args ignored
    */
   public static void main(String[] args) {
-    forcedRetry();
-    mixedLoad();
-    System.out.println("OK");
+    finish(run(), System::exit);
+  }
+
+  /** Calls {@code exit} with status 1 if the demo failed; does nothing on success. */
+  static void finish(boolean ok, IntConsumer exit) {
+    if (!ok) {
+      exit.accept(1);
+    }
+  }
+
+  /**
+   * Runs both scenarios.
+   *
+   * @return true if every check passed; a failed check is printed and returns false
+   */
+  static boolean run() {
+    return guarded(() -> {
+      forcedRetry();
+      mixedLoad();
+      System.out.println("OK");
+    });
+  }
+
+  /** Runs {@code body}; a failed check is printed and reported as false instead of thrown. */
+  static boolean guarded(Runnable body) {
+    try {
+      body.run();
+      return true;
+    } catch (AssertionError e) {
+      System.out.println("FAILED: " + e.getMessage());
+      return false;
+    }
   }
 
   /**
@@ -102,10 +132,9 @@ public final class Demo {
         "  popped during run: " + popped.size() + ", left on stack: " + leftover.size());
   }
 
-  private static void check(boolean ok, String message) {
+  static void check(boolean ok, String message) {
     if (!ok) {
-      System.out.println("FAILED: " + message);
-      System.exit(1);
+      throw new AssertionError(message);
     }
   }
 }

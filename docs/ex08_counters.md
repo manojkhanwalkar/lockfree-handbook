@@ -26,7 +26,7 @@ The price of striping is in reading: adding the sheets takes time, and people ma
 | `handbook.common.structures.StripedCounter` | The shared structure: an `AtomicLongArray` with cells 16 `long`s apart, after one unused stride of padding; `add(slot, delta)`, `sum()`. |
 | `Demo` | Throughput and failed CAS per success at 1, 2, 4 and max threads, then the torn `sum()`. |
 
-From `handbook.common` it uses `Hook` and `Backoff`. The tests also use `LinChecker`, `StallTest`, `Workers` and `Config`.
+From `handbook.common` it uses `Hook` and `Backoff`, and in the demo `Config`, `Stopwatch` and `Workers`. The tests also use `LinChecker` and `StallTest`.
 
 ## 5. Code walkthrough
 
@@ -79,7 +79,8 @@ The `Backoff` object is created only after the first loss, so the uncontended pa
     // Test hook: a stall test may freeze us here; no other thread waits for us.
     hook.at("add.beforeAdd");
     // LINEARIZATION POINT: one atomic add on a cell nobody else writes to (when slots are unique).
-    // It cannot fail and cannot be undone by others, so there is no retry.
+    // It cannot fail and cannot be undone by others, so there is no retry. Note: a hook-based test
+    // cannot see a loop placed after the hook; the one-step bound comes from this code having none.
     cells.getAndAdd(cellIndex(slot), delta);
   }
 ```

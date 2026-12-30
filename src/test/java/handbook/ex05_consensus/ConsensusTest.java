@@ -348,4 +348,12 @@ class ConsensusTest {
     assertThrows(IllegalStateException.class, () -> c.decide(0, 2));
     assertEquals(before, count.get(), "a rejected call must not reach any hook point");
   }
+
+  @Test
+  void nullHookIsRejectedAtConstruction() {
+    // Found later, inside decide, it would leave the caller's proposal published but undecided.
+    assertThrows(NullPointerException.class, () -> new CasConsensus<Integer>(2, null));
+    assertThrows(NullPointerException.class, () -> new QueueConsensus<Integer>(null));
+    assertThrows(NullPointerException.class, () -> new SwapConsensus<Integer>(null));
+  }
 }

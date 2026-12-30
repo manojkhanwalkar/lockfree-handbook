@@ -148,7 +148,8 @@ public final class WaitFreeUniversal<S, R> {
    * own steps (the guide discusses this).
    *
    * <p><b>Linearization point:</b> the consensus call that puts this operation's node in the log
-   * (the successful CAS in that node's {@link OneShotCas}, possibly executed by a helper).
+   * (the successful CAS in the {@link OneShotCas} of the node before it, possibly executed by a
+   * helper).
    *
    * <p><b>Why it holds:</b> after announcing, the next log position is claimed by thread {@code s
    * mod n}'s pending node, so within {@code n} positions this node is proposed by everyone and
@@ -233,9 +234,9 @@ public final class WaitFreeUniversal<S, R> {
         if (at == mine) {
           result = r;
         }
-      } catch (RuntimeException e) {
-        // Another thread's operation threw: its caller gets the exception, not this one. The
-        // state change it made before throwing is the same on every thread's copy.
+      } catch (Throwable e) {
+        // Another thread's operation threw: its caller gets the throwable, not this one, also when
+        // it is an Error. The state change it made before throwing is the same on every copy.
         if (at == mine) {
           throw e;
         }

@@ -162,7 +162,7 @@ class MrswRegisterTest {
   @Test
   void recordedHistoriesAreLinearizable() {
     for (int run = 0; run < 2_000; run++) {
-      Random random = new Random(Config.seed() + run);
+      Random random = Config.random(Config.seed(), run);
       int writes = 1 + random.nextInt(5);
       MrswRegister<Integer> r = new MrswRegister<>(3, 0);
       History history = new History(4);

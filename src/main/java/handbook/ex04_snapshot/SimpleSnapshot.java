@@ -79,9 +79,11 @@ public final class SimpleSnapshot<T> {
   /**
    * Returns every slot's value as of one instant.
    *
-   * <p>Progress: obstruction-free, not lock-free or wait-free: if writers change some slot between
-   * every two collects, the scan never returns, although those writers make progress. Linearization
-   * point: any instant between the two identical collects.
+   * <p>Progress: obstruction-free, and not wait-free: a scan is only certain to finish once the
+   * writers leave it a quiet moment. If they change some slot between every two collects, it never
+   * returns. (Each failed round means that some update took effect, so the system as a whole keeps
+   * moving; it is the scan that has no promise.) Linearization point: any instant between the two
+   * identical collects.
    *
    * @return the snapshot and how many collects it took
    */

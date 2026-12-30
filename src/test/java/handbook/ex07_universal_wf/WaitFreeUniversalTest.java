@@ -22,6 +22,7 @@ import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class WaitFreeUniversalTest {
@@ -339,5 +340,35 @@ class WaitFreeUniversalTest {
                     Duration.ofSeconds(10)));
     assertTrue(finished, "the others did not finish while a thread was frozen after deciding");
     assertFalse(q.apply(0, s -> s.isEmpty() ? 1 : 0) == 1);
+  }
+
+  @Test
+  void foreignErrorDoesNotEscapeIntoUnrelatedCall() throws Exception {
+    var q = queue(2);
+    var owner = new AtomicReference<Throwable>();
+    Thread t =
+        new Thread(() -> {
+          try {
+            q.apply(
+                1,
+                d -> {
+                  throw new AssertionError("owner error");
+                });
+          } catch (Throwable e) {
+            owner.set(e);
+          }
+        });
+    t.setDaemon(true);
+    t.start();
+    t.join(5_000);
+    assertTrue(owner.get() instanceof AssertionError);
+    // This thread replays the other thread's failed node; its Error belongs to the owner.
+    q.apply(
+        0,
+        d -> {
+          d.addLast(5);
+          return null;
+        });
+    assertEquals(Integer.valueOf(5), q.apply(0, ArrayDeque::removeFirst));
   }
 }

@@ -13,16 +13,19 @@ package handbook.ex03_registers;
  */
 public interface Mrsw<T> {
   /**
-   * Stores a value; only one thread may ever call this. Linearization point: the write to the
-   * register's cell; wait-free in the implementations here.
+   * Stores a value; only one thread may ever call this. Wait-free in the implementations here.
+   * Linearization: writes take effect in the order of their stamps; each implementation says at
+   * which step.
    *
    * @param value the new value
    */
   void write(T value);
 
   /**
-   * Reads the latest value; each slot must be used by one thread only. Linearizes at the read of
-   * the value it returns; wait-free in the implementations here.
+   * Reads the latest value; each slot must be used by one thread only. Wait-free in the
+   * implementations here. Linearization: a read is ordered directly after the write whose value it
+   * returns. That need not be the instant of the cell read that found the value: see {@link
+   * MrswRegister}.
    *
    * @param reader this reader's slot
    * @return the value

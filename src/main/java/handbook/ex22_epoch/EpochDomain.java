@@ -208,11 +208,11 @@ public class EpochDomain<N> {
    * tag {@code epoch() read now}; every {@code batch} retires the caller tries to advance the epoch
    * and collects.
    *
-   * <p>Progress: wait-free, a bounded number of steps: an append (which may first compact the list or
-   * double its array, copying at most {@code limit} entries), and every {@code batch}th call one {@link #tryAdvance} and one
-   * {@link #collect}, each bounded by {@code threads} and {@code limit} steps, independent of other
-   * threads, provided the {@link Recycler} is wait-free. Linearization point: none; retiring is
-   * thread-private.
+   * <p>Progress: wait-free, a bounded number of steps: an append (which may first compact the list
+   * or double its array, copying at most {@code limit} entries), and every {@code batch}th call one
+   * {@link #tryAdvance} and one {@link #collect}, each bounded by {@code threads} and {@code limit}
+   * steps, independent of other threads, provided the {@link Recycler} is wait-free. Linearization
+   * point: none; retiring is thread-private.
    *
    * <p>The tag must be read <em>after</em> the unlink. A tag read before it could be older than the
    * epoch of a reader that still reaches the node; a tag copied from the thread's pinned epoch (see

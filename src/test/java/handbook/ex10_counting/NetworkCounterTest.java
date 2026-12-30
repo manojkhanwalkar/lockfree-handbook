@@ -200,4 +200,10 @@ class NetworkCounterTest {
     assertEquals(null, failure[0]);
     assertEquals(2, a.get(0));
   }
+
+  @Test
+  void nullHookIsRejectedAtConstruction() {
+    // Found later, inside next, it would lose a token that has already crossed the balancers.
+    assertThrows(NullPointerException.class, () -> new NetworkCounter(2, null));
+  }
 }

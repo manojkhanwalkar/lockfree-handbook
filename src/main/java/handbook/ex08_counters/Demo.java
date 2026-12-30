@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.IntConsumer;
 import java.util.function.IntFunction;
 
 /**
@@ -27,9 +28,38 @@ public final class Demo {
    * @param args ignored
    */
   public static void main(String[] args) {
-    throughputTable();
-    tornSum();
-    System.out.println("OK");
+    finish(run(), System::exit);
+  }
+
+  /** Calls {@code exit} with status 1 if the demo failed; does nothing on success. */
+  static void finish(boolean ok, IntConsumer exit) {
+    if (!ok) {
+      exit.accept(1);
+    }
+  }
+
+  /**
+   * Runs both scenarios.
+   *
+   * @return true if every check passed; a failed check is printed and returns false
+   */
+  static boolean run() {
+    return guarded(() -> {
+      throughputTable();
+      tornSum();
+      System.out.println("OK");
+    });
+  }
+
+  /** Runs {@code body}; a failed check is printed and reported as false instead of thrown. */
+  static boolean guarded(Runnable body) {
+    try {
+      body.run();
+      return true;
+    } catch (AssertionError e) {
+      System.out.println("FAILED: " + e.getMessage());
+      return false;
+    }
   }
 
   /**
@@ -105,10 +135,9 @@ public final class Demo {
     check(after == 1, "a quiet sum must be exact again, saw " + after);
   }
 
-  private static void check(boolean ok, String message) {
+  static void check(boolean ok, String message) {
     if (!ok) {
-      System.out.println("FAILED: " + message);
-      System.exit(1);
+      throw new AssertionError(message);
     }
   }
 }

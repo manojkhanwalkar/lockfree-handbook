@@ -69,7 +69,7 @@ public final class CasConsensus<T> implements Consensus<T> {
       throw new IllegalArgumentException("threads must be at least 1: " + threads);
     }
     this.proposals = new AtomicReferenceArray<>(threads);
-    this.hook = hook;
+    this.hook = Objects.requireNonNull(hook, "hook");
   }
 
   /**

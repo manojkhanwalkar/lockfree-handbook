@@ -1,4 +1,4 @@
-"""Tests for select_tests.py and coverage_check.py. Run: python3 -m unittest discover scripts/tests"""
+"""Tests for the scripts, and the guides' code excerpts. Run: python3 -m unittest discover scripts/tests"""
 import io
 import sys
 import tempfile
@@ -7,6 +7,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import check_guides  # noqa: E402
 import coverage_check  # noqa: E402
 import select_tests  # noqa: E402
 
@@ -153,6 +154,40 @@ class CoverageCheck(unittest.TestCase):
     def test_prefix_does_not_match_sibling_names(self):
         rows = [("handbook.ex1_a", 100, 0), ("handbook.ex1", 0, 10)]
         self.assertTrue(self.run_check(rows, 0.95, ["handbook.ex1"]))
+
+
+class GuideTests(unittest.TestCase):
+    CODE = """class Queue {
+  /** Adds. */
+  void add() {
+    // why
+    step(1); // one
+    step(2);
+
+    log("// not a comment");
+  }
+}
+"""
+
+    def found(self, excerpt):
+        root = tree({J + "ex13_msqueue/Queue.java": self.CODE, "docs/ex13_msqueue.md": "# G\n\n```java\n" + excerpt + "```\n"})
+        return check_guides.problems(root)
+
+    def test_excerpt_may_trim_comments_and_indentation(self):
+        self.assertEqual(self.found('void add() {\n  step(1);\n  step(2);\n  log("// not a comment");\n}\n'), [])
+
+    def test_left_out_code_must_be_marked(self):
+        self.assertEqual(self.found('void add() {\n  ...\n  step(2);\n  // ... the rest\n}\n'), [])
+        self.assertEqual(len(self.found("void add() {\n  step(2);\n")), 1)
+
+    def test_changed_code_is_reported_with_guide_and_line(self):
+        self.assertIn("ex13_msqueue.md:3: not in the code: step(3);", self.found("step(3);\n")[0])
+
+    def test_text_inside_a_string_is_compared(self):
+        self.assertEqual(len(self.found('log("// something else");\n')), 1)
+
+    def test_every_guide_in_the_repository_shows_the_real_code(self):
+        self.assertEqual(check_guides.problems(Path(__file__).resolve().parents[2]), [])
 
 
 if __name__ == "__main__":

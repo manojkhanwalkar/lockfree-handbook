@@ -11,9 +11,9 @@ import java.util.function.Function;
 
 /**
  * The scripted ABA schedule, shared by the demo and the tests. The stack holds a, b, c (top first).
- * A victim thread starts a pop and is frozen after reading the top node and the node below it. The
- * calling thread then pops two values and pushes {@code x}, which reuses the first popped node, and
- * releases the victim.
+ * A victim thread starts a pop and is frozen after reading the top node and the node below it. A
+ * rival thread then pops two values and pushes {@code x}, which reuses the first popped node, and
+ * the victim is released.
  */
 final class Schedule {
   private static final Duration WAIT = Duration.ofSeconds(5);
@@ -23,7 +23,7 @@ final class Schedule {
   /**
    * What the schedule produced.
    *
-   * @param rivalPops the values the calling thread popped, in order
+   * @param rivalPops the values the rival thread popped, in order
    * @param victimResult what the victim's pop returned
    * @param drained what was left, popped until empty
    * @param hookCalls how many times {@code pop.afterReadNext} was reached up to the victim's return

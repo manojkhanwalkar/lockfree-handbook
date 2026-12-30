@@ -1,6 +1,6 @@
 ---
 name: example-fixer
-description: Fixes the findings of an independent review on ONE lockfree-handbook example PR, with tests, after merging main. Give it the PR number. Never merges.
+description: Fixes the findings of an independent review on ONE lockfree-handbook example PR, with tests, after merging main. Give it the PR number and the review comment URLs, or "red CI". Never merges.
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
 effort: medium

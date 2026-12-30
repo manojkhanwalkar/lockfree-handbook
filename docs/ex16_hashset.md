@@ -2,21 +2,51 @@
 
 Packages `handbook.common.structures` (`SplitOrderedSet.java`, shared with example 25; its tests live in `handbook.ex16_hashset`) and `handbook.ex16_hashset` (`Demo.java`).
 
+> **Before you start.** Level: advanced. Read first: [example 15](ex15_listset.md), whose list this one uses. Terms used: [sentinel](glossary.md#sentinel), [logical deletion and mark](glossary.md#logical-deletion), [CAS](glossary.md#cas), [lock-free](glossary.md#lock-free), [linearization point](glossary.md#linearization-point).
+
 ## 1. What you will learn
 
-You will build a hash set that can double its table while other threads are using it, without locks and without moving a single item. The trick is to keep every item in one sorted list and sort it by the *bit-reversed* hash. Progress guarantee: `add` and `remove` are **lock-free**; `contains` never writes and never waits (lock-free; wait-free only when there are finitely many possible elements and no two share a key, that is, a hash ignoring its top bit). The resize is one CAS and blocks nobody. AMP chapter: 13.
+You will build a hash set that can double its table while other threads are using it, without locks and without moving a single item. The trick is to keep every item in one list, sorted by the *bit-reversed* hash.
+
+**Progress guarantee:**
+
+- `add` and `remove` are lock-free. The resize is one CAS and blocks nobody.
+- `contains` never writes and never waits. It is lock-free. It is wait-free only when there are finitely many possible elements and no two of them share a key (the key is the hash without its top bit).
+
+**AMP chapter:** 13.
 
 ## 2. The problem
 
-A normal hash table is an array of buckets, each holding a few items. When it gets crowded you allocate a bigger array and re-file every item into its new bucket. Under locks that is easy: stop the world, move, resume. Without locks it is a nightmare: an item is in flight between two buckets, and a concurrent `contains` can look in the wrong one and miss it. Moving items safely means moving them one CAS at a time while everyone else keeps going.
+A normal hash table is an array of buckets. When it gets crowded, you allocate a bigger array and move every item to its new bucket. With a lock that is easy: stop everyone, move, resume. Without one, a reader can look at the wrong moment:
+
+| Step | Resizer moves item 6 from bucket 2 to bucket 6 | Reader: `contains(6)` |
+|---|---|---|
+| 1 | takes 6 out of bucket 2 | |
+| 2 | | looks in bucket 2: not there |
+| 3 | | looks in bucket 6: not there |
+| 4 | puts 6 into bucket 6 | |
+
+The reader answers "no", although 6 was in the set all the time. Moving items safely would need many careful CASes while everyone else keeps going.
 
 ## 3. The idea
 
-Do not move items. Keep them all in **one** sorted list, and make the list's sort order agree with every future table size at once.
+**Do not move items at all.** Keep them all in one sorted list, and choose a sort order that suits every future table size at once.
 
-Think of a book shelf sorted by the *last* digits of each book's number first. A table of 2 buckets is "last digit even or odd". A table of 4 buckets looks at one more digit. Because the shelf is already sorted from the last digit inwards, the books of each old bucket already sit together, and the bigger table only needs to put a new bookmark in the middle of each group. That is a **split**: the old group is cut where the new bookmark goes.
+Think of a book shelf. With 2 buckets, a book's bucket is the *last* binary digit of its number. With 4 buckets, it is the last *two* digits, and so on. So sort the shelf by the last digit first, then by the one before it, and so on. Now the books of each bucket stand together, for every table size:
 
-In code, the sort key is the hash with its bits reversed (`Integer.reverse`). A bucket is not a list of its own but a pointer to a permanent **sentinel** node in the shared list: a node with no item whose key marks where that bucket starts. A lookup begins at its bucket's sentinel instead of at the head, so it walks only a short stretch.
+| Table size | The items 0 to 7 in shelf order, grouped by bucket |
+|---|---|
+| 2 | (0 4 2 6) (1 5 3 7) |
+| 4 | (0 4) (2 6) (1 5) (3 7) |
+| 8 | (0) (4) (2) (6) (1) (5) (3) (7) |
+
+Doubling the table moves no book. It only puts a new bookmark in the middle of each group. That is a **split**.
+
+In code:
+
+- **The sort key** is the hash with its bits reversed (`Integer.reverse`).
+- **A bookmark** is a permanent *sentinel* node in the list: it has no item, and its key marks where the bucket starts.
+- **A bucket** is just a pointer to its sentinel. A lookup starts there instead of at the head, so it walks only a short stretch.
 
 ## 4. Code structure
 
@@ -43,7 +73,7 @@ public static int parent(int index) {
 }
 ```
 
-Forcing the top bit on makes the reversed key odd. `parent` is the bucket this one splits from (bucket 3 of 4 splits from bucket 1 of 2).
+Forcing the top bit on makes the reversed key odd. `parent` is the bucket that this one splits from: bucket 3 of 4 splits from bucket 1 of 2.
 
 **find.** Walks from a sentinel, unlinking every marked node on the way (as in example 15). It stops at a live match, or at the first live node with a larger key.
 
@@ -60,7 +90,7 @@ pred = curr;
 curr = succ;
 ```
 
-Different items can have the same key (equal hashes). Those nodes form a *run*. The walk passes the unequal ones using `equals`, so the window it returns for "not found" sits at the **end** of the run.
+Different items can have the same key, when their hashes are equal. Those nodes form a *run*. The walk compares with `equals` and passes the unequal ones. So for "not found", the window it returns sits at the **end** of the run.
 
 **add.** Start at the bucket's sentinel (creating it if needed), find the window, then one CAS.
 
@@ -110,7 +140,9 @@ if (items > MAX_LOAD * size && size < MAX_BUCKETS) {
 }
 ```
 
-**remove and contains.** `remove` marks, then tries once to unlink, exactly as in example 15 (`compareAndSet(succ, succ, false, true)`, not `attemptMark`). `contains` never writes: it starts at the nearest sentinel that already exists (the bucket's own or an ancestor's), walks passing marked nodes, and reads the mark of an equal node. It does not create sentinels, so a lookup in a never-used bucket costs a longer walk, not a write.
+**remove** marks, then tries once to unlink, exactly as in example 15: `compareAndSet(succ, succ, false, true)`, not `attemptMark`.
+
+**contains** never writes. It starts at the nearest sentinel that already exists, the bucket's own or an ancestor's. It walks past marked nodes and reads the mark of an equal node. It does not create sentinels, so a lookup in a never-used bucket costs a longer walk, not a write.
 
 ## 6. Picture it
 
@@ -140,13 +172,36 @@ both then add their item behind S1
 
 ## 7. Why it is correct
 
-*Linearization points:* a successful `add` at its link CAS; a successful `remove` at its marking CAS; an unsuccessful `add` or `remove` at the read in `find` that showed an equal live node or none. `contains` returning true: the read of the mark of an equal node, which was clear. `contains` returning false: not the mark read. It is a point inside the call at which no equal element was present: the earlier of the read that showed the next larger key or the end, and the moment just before an equal node is linked during the call (the form used for the lock-free list in Herlihy and Shavit). If the walk passed equal nodes, that point is no earlier than the moment the last of them was marked (or the start of the call). A remover and an adder can replace a node by an equal new one while the reader is on its way, so the mark read alone would be wrong; and an equal element can be linked after the walk passed an unequal node, so "the read that showed the larger key" alone would be wrong too. Sentinel creation and resizing change no element, so they need no point.
+**Where each call takes effect (linearization points).** Creating a sentinel and resizing change no element, so they need no point.
 
-*Why a resize is invisible:* an add reads the table size once. The table only grows, so the bucket it picks at the old size is an ancestor of the bucket at any later size, and its sentinel is already in the list with a key not larger than the item's. A walk from an ancestor is only longer, never wrong. No item changes position, so no reader can miss one.
+| Call | Linearization point |
+|---|---|
+| `add` returns true | its link CAS |
+| `remove` returns true | its marking CAS |
+| `add` or `remove` returns false | the read in `find` that showed an equal live node, or none |
+| `contains` returns true | the read of the mark of an equal node; the mark was clear |
+| `contains` returns false | a point inside the call at which no equal element was present; see below |
 
-*Progress:* `add`, `remove`, `find` and bucket creation retry only when a CAS fails, and a failed CAS means another thread's CAS succeeded: lock-free. A thread frozen after marking, before a link, before a sentinel link, or before the resize CAS blocks nobody: the next `find` unlinks the marked node, the others re-find after a failed CAS, and any other adder that sees the load limit passed makes the same resize CAS (the stale one then fails harmlessly). `contains` writes nothing and retries nothing, so it is lock-free: it finishes unless others keep adding nodes ahead of it. It is wait-free only when there are finitely many possible elements and no two of them share a key. If elements share a key, a remove and a re-add of one of them puts a fresh node at the end of the run, and a walk can keep following fresh nodes for as long as others keep doing that (a probe test saw 1,001 steps for one `contains` with two possible elements of one hash).
+**Why `contains` = false is special.** Neither of the two obvious reads is right:
 
-*ABA:* garbage collection keeps an unlinked node from being reused while a thread holds it.
+- *The mark read* alone would be wrong. A remover and an adder can replace a node by an equal new one while the reader is on its way.
+- *The read that showed the next larger key* (or the end of the list) alone would be wrong too. An equal element can be linked after the walk passed an unequal node.
+
+So take the **earlier** of two moments: the read that showed the larger key or the end, and the moment just before an equal node is linked during the call. This is the form that Herlihy and Shavit use for the lock-free list. If the walk passed equal nodes, that point is no earlier than the moment the last of them was marked (or the start of the call).
+
+**Why nobody notices a resize.** An `add` reads the table size once. The table only grows. So the bucket picked at the old size is an ancestor of the bucket at any later size. Its sentinel is already in the list, with a key not larger than the item's. A walk from an ancestor is longer, never wrong. No item changes position, so no reader can miss one.
+
+**Progress of `add` and `remove`: lock-free.** They, `find` and the creation of buckets retry only when a CAS fails, and a failed CAS means that another thread's CAS succeeded. A frozen thread blocks nobody:
+
+| Frozen | What the others do |
+|---|---|
+| after marking | the next `find` unlinks the marked node |
+| before linking a node or a sentinel | they link theirs; if that changed the same spot, the frozen thread's CAS fails later and it looks again |
+| before the resize CAS | any other adder that sees the load limit passed makes the same CAS; the old one then fails harmlessly |
+
+**Progress of `contains`: lock-free, sometimes wait-free.** It writes nothing and retries nothing. It finishes unless others keep adding nodes ahead of it. It is wait-free only when there are finitely many possible elements and no two of them share a key. If two share a key, one of them can be removed and added again, which puts a fresh node at the end of the run. A walk can follow such fresh nodes for as long as others keep doing that. A probe test saw 1,001 steps for one `contains`, with two possible elements of one hash.
+
+**No ABA problem.** Garbage collection never reuses an unlinked node while a thread holds it.
 
 ## 8. Run it
 
@@ -170,7 +225,12 @@ two other threads added 200 items: table size 64, items present 209 of 209
 OK
 ```
 
-Notice in scenario 1 that between two lines only sentinels appear: `0 4 2 6` stays `0 8 4 ... 2 10 6` (with new items 8 and 10 added into their buckets). Notice in scenario 2 that the frozen thread never doubled the table, yet it grew to 64. The seed, thread count and the key count in scenario 3 depend on your machine and run.
+What to notice:
+
+- **Scenario 1.** From one line to the next, the old items keep their order: `0 4 2 6` becomes `0 8 4 ... 2 10 6`. Only sentinels and new items (here 8 and 10) appear between them.
+- **Scenario 2.** The frozen thread never doubled the table, yet it grew to 64.
+
+The seed, the thread count and the key count in scenario 3 depend on your machine and run.
 
 ## 9. Common mistakes
 
@@ -179,15 +239,17 @@ Notice in scenario 1 that between two lines only sentinels appear: `0 4 2 6` sta
 - **No top bit on item keys.** An item whose reversed hash is even could equal or precede a sentinel key and be lost behind the wrong bucket. Item keys are odd, sentinel keys even.
 - **Signed key comparison.** Sentinel 1 has key `0x80000000`, negative as an `int`; compare with `Integer.compareUnsigned`.
 - **Two sentinels for one bucket.** The loser of a creation race must adopt the winner's node.
-- **Inserting inside a run of equal keys.** New items go at the run's end, so two racing adds of one item hit the same CAS. Stopping at the first node with an equal key, without scanning the run with `equals`, duplicates items, because the later items of the run are never found. Linking at the end of the run also keeps insertion order.
+- **Inserting inside a run of equal keys.** New items go to the end of the run, so two racing adds of one item hit the same CAS. An `add` that stops at the first node with an equal key, without comparing the rest of the run with `equals`, would add duplicates, because it never finds the later items.
 - **Forgetting the counter on remove.** Add-then-remove cycles would then look like growth and double the table without bound (up to the cap).
 
 ## 10. When to use it
 
-The closest JDK class is `ConcurrentHashMap`, which resizes cooperatively with per-bin locks and is the right choice in real code. This set is for learning how a lock-free table can grow without moving items. Limits: the bucket array is allocated once at 2^14 entries (so the table stops growing at 16,384 buckets and the load then rises), and each CAS allocates a pair inside `AtomicMarkableReference`.
+The closest JDK class is `ConcurrentHashMap`. It resizes cooperatively with per-bin locks and is the right choice in real code. This set is for learning how a lock-free table can grow without moving items.
+
+It has two limits. The bucket array is allocated once, with 2^14 entries, so the table stops growing at 16,384 buckets and the load then rises. And each CAS allocates a pair inside `AtomicMarkableReference`.
 
 ## 11. Try it yourself
 
 1. Change `itemKey` to `Integer.reverse(hash)`. Which tests fail, and why can an item then collide with a sentinel?
-2. Run the demo's scenario 2 with the gate at `bucket.beforeLink` instead. Let the gate do nothing until the setup is finished (otherwise the main thread freezes itself in the first `add`), and let the victim add the first odd item. Which threads can still finish? Which cannot?
+2. Run the demo's scenario 2 with the gate at `bucket.beforeLink` instead. Let the gate do nothing until the setup is finished; otherwise the main thread freezes itself in the first `add`. Let the victim add the first odd item. Which threads can still finish? Which cannot?
 3. Make `contains` call `sentinelFor` instead of `nearestSentinel`. What does `containsAndRemoveDoNotCreateSentinels` show, and what does `contains` lose?

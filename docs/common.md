@@ -1,6 +1,24 @@
 # `handbook.common`: the harness
 
-Test and demo infrastructure. It may block; it is not under study. Signatures only, so you do not need to read the sources.
+The classes that the tests and demos share: they start threads, freeze them at chosen points, and check the results. The harness itself may use locks and may wait, because it is not what the examples teach. This page lists the signatures, so you do not need to read the sources.
+
+**Which class do I need?**
+
+| I want to | Use |
+|---|---|
+| start several threads together, with a timeout | `Workers` |
+| freeze a thread in the middle of an algorithm | `Hook` in the algorithm, `StallTest.Gate` in the test |
+| show that the others still finish | `StallTest.othersFinish` |
+| check that nothing was lost or doubled | `Conservation` |
+| check that results fit some one-at-a-time order | `LinChecker` with `History` |
+| give threads small ids | `Slots` |
+| get repeatable random numbers | `Config.random` |
+| wait a little after a lost race | `Backoff` |
+| print an indicative throughput | `Stopwatch` |
+
+The [glossary](glossary.md) explains terms such as *stall test* and *linearizable*.
+
+## The API
 
 | Class | API |
 |---|---|
@@ -38,13 +56,32 @@ assertTrue(ok);
 
 ## Shared structures (`common.structures`)
 
-`SpscRing` (taught by 2, used by 25), `AtomicSnapshot` (4, 25), `StripedCounter` (8, 25), `LockFreeSkipList` (17, 18), `WorkStealingDeque` (19, 20), `SplitOrderedSet` (16, 25), `OneShotCas` (6, 7). Each lives in `common.structures` from the start, its Javadoc names the teaching example, and its tests live in that example's test package, except `OneShotCas`, tested in `common.structures`.
+Structures that more than one example uses live in `common.structures`:
+
+| Structure | Taught by | Also used by |
+|---|---|---|
+| `SpscRing` | [2](ex02_spsc.md) | 25 |
+| `AtomicSnapshot` | [4](ex04_snapshot.md) | 25 |
+| `StripedCounter` | [8](ex08_counters.md) | 25 |
+| `LockFreeSkipList` | [17](ex17_skiplist.md) | 18 |
+| `WorkStealingDeque` | [19](ex19_deque.md) | 20 |
+| `SplitOrderedSet` | [16](ex16_hashset.md) | 25 |
+| `OneShotCas` | this page | 6, 7 |
+
+The tests of a structure live with the example that teaches it. The tests of `OneShotCas` are in `common.structures`.
 
 ### `OneShotCas<T>`: the one-shot decision cell (examples 6 and 7)
 
-A cell that starts empty and keeps the first value anyone proposes. `decide(proposal)` returns the decision (your own proposal if you won, the winner's otherwise); `get()` returns the decision or `null`. Examples 6 and 7 put one in every log node: all threads that reach the node propose their candidate successor and agree on a single next node. It has no thread ids and no proposal slots, unlike example 5's `CasConsensus` (which is unchanged), because a log node is a shared object that can be proposed directly.
+A cell that starts empty and keeps the first value anyone proposes.
 
-It is wait-free because `decide` is one compare-and-set plus at most one read, with no loop: the step count does not depend on other threads, so a thread frozen before its CAS (pause point `oneshot.beforeDecide`; the other is `oneshot.afterDecide`) cannot hold anyone up. The cell moves from `null` to a value once, so exactly one CAS succeeds and a failed CAS guarantees the following read sees the decision.
+- `decide(proposal)` returns the decision: your own proposal if you won, the winner's otherwise.
+- `get()` returns the decision, or `null` if there is none yet.
+
+Examples 6 and 7 put one in every node of their log. All threads that reach the node propose the node that should come next, and all agree on one. Example 5's `CasConsensus` has the same idea but needs thread ids and a slot per proposal. Here the proposal itself goes into the cell.
+
+**Why it is wait-free.** `decide` is one compare-and-set plus at most one read, with no loop. The number of steps does not depend on other threads. So a thread frozen before its CAS cannot hold anyone up. The pause points are `oneshot.beforeDecide` and `oneshot.afterDecide`.
+
+**Why everyone agrees.** The cell goes from `null` to a value once. So exactly one CAS succeeds, and after a failed CAS the read is sure to find the decision.
 
 ```java
 public T decide(T proposal) {

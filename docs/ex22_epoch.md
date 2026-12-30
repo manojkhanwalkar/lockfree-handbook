@@ -1,24 +1,52 @@
 # Example 22: Epoch-based reclamation
 
+> **Before you start.** Level: advanced. Read first: [example 21](ex21_hazard.md), which solves the same problem in another way. Terms used: [node pool](glossary.md#node-pool), [retire](glossary.md#retire), [reclamation](glossary.md#reclamation), [use after free](glossary.md#use-after-free), [wait-free](glossary.md#wait-free).
+
 ## 1. What you will learn
 
-You will see the second classic answer to "when may a pooled node be reused?": instead of publishing every node a thread uses (example 21), a thread announces only *when* it started reading, and a retired node is recycled once every announced reader has moved on by two epochs. **Progress guarantee:** `pin`, `unpin`, `retire`, `tryAdvance`, `collect` and `peek` are wait-free, `push` and `pop` are lock-free, and reclamation is **not robust**: one thread that stays pinned stops all recycling. **AMP chapter:** 19.
+When may a pooled node be reused? In example 21 every thread publishes each node it uses. Here a thread announces only *when* it started reading. Time is counted in **epochs**, numbers that go up one by one. A retired node is recycled once every announced reader has moved on by two epochs.
+
+**Progress guarantee:**
+
+- `pin`, `unpin`, `retire`, `tryAdvance`, `collect` and `peek` are wait-free.
+- `push` and `pop` are lock-free.
+- Reclamation is **not robust**: one thread that stays pinned stops all recycling.
+
+**AMP chapter:** 19.
 
 Java's garbage collector makes this unnecessary for ordinary heap nodes. Examples 21 and 22 pool nodes on purpose, so you can see what C++ and off-heap Java code must handle.
 
 ## 2. The problem
 
-The problem is the one from example 21: a thread that has read a pointer to a node may still be *using* the node when another thread unlinks and recycles it. In this example recycling overwrites the node's value with a poison marker (`Long.MIN_VALUE`), so a use after free shows up as that value.
+The problem is the one from example 21: a thread may still be using a node when another thread recycles it.
 
-Hazard pointers pay on every access (publish, then re-read) and bound the garbage. Epochs do less work per access (one volatile write per *operation*, against a publish plus a re-read for every node a hazard pointer protects) and give up the bound. This guide counts operations; it did not measure speed.
+| Step | Reader: `peek()` | Rival |
+|---|---|---|
+| 1 | reads `top`: node N | |
+| 2 | *stalls* | pops N, recycles it |
+| 3 | reads N's value: garbage | |
+
+Here too, recycling overwrites the value with a poison marker (`Long.MIN_VALUE`), so the bug becomes visible.
+
+Hazard pointers pay on every access: publish, then re-read, for every node. In return they bound the garbage. Epochs need only one volatile write per *operation*, and give up the bound. This guide counts such steps; it did not measure speed.
 
 ## 3. The idea
 
-Think of a bus with numbered shifts. Passengers (readers) board by writing the current shift number on a card. The depot (the epoch) may move to the next shift only when every boarded passenger's card shows the current number. A node removed from the road is tagged with the shift number at the moment it was removed. Once the depot is two shifts ahead, nobody who could have seen the node is still on board, so it can be scrapped.
+Think of a museum that counts its days. A visitor who enters writes the current day number on a card and hands the card back on leaving. The museum may start the next day only when every card in use shows the *current* day.
 
-In code: **pin** copies the global epoch into your cell; **unpin** clears it. **retire** puts an unlinked node on your private list tagged with a *fresh read* of the global epoch. **tryAdvance** moves the global epoch up by one if every pinned thread's cell equals it. **collect** recycles the nodes whose tag is at least two behind.
+An exhibit that is taken off display is labelled with the day it was removed. Visitors who were already inside may still be looking at it. Two days later, all of them must have left. So the exhibit can be destroyed.
 
-The catch is in "every pinned thread": one thread that never leaves its critical section keeps the epoch from moving, so nothing retired from then on is ever recycled.
+In code:
+
+| Step | What it does |
+|---|---|
+| **pin** | copies the global epoch into your own cell |
+| **unpin** | clears your cell |
+| **retire** | puts an unlinked node on your private list, tagged with a *fresh read* of the global epoch |
+| **tryAdvance** | raises the global epoch by one, if every pinned thread's cell equals it |
+| **collect** | recycles the nodes whose tag is at least two behind the global epoch |
+
+**The catch** is in "every pinned thread". One thread that never unpins keeps the epoch from moving. From then on nothing that is retired is ever recycled.
 
 ## 4. Code structure
 
@@ -30,9 +58,9 @@ The catch is in "every pinned thread": one thread that never leaves its critical
 | `Schedule` | The scripted early-recycle schedule (package-private), used by `Demo` and the tests. |
 | `Demo` | The schedule on the broken and the correct domain, a frozen reader, and a random load. |
 
-From `handbook.common` it uses `Hook`, `StallTest.Gate`, `Workers`, `Conservation` and `Config`; the tests add `LinChecker`. Nothing is shared with example 21: `EpochStack` has the same `push(me, value)`, `pop(me)`, `peek(me)`, `POISON` and `nodesAllocated()`, so the two demos can be compared without importing each other. Example 21's guide has the hazard-pointer numbers.
+From `handbook.common` it uses `Hook`, `StallTest.Gate`, `Workers`, `Conservation` and `Config`; the tests add `LinChecker`. Nothing is shared with example 21, but `EpochStack` has the same methods as `HazardStack`, so you can compare the two demos.
 
-The epoch cells and statistics are arrays with a stride of 16 longs and a stride of padding at both ends, so one thread's hot cell never shares a cache line with another's or with the array header.
+Each thread's cells in the arrays are 16 `long`s apart, with padding at both ends. So one thread's hot cell never shares a [cache line](glossary.md#cache-line-and-false-sharing) with another's or with the array header.
 
 ## 5. Code walkthrough
 
@@ -114,13 +142,25 @@ A thread's tags never decrease (the epoch only grows), so the list is sorted and
   }
 ```
 
-**The recycler** poisons the node (`node.value = POISON; node.next = null`) and puts it on the free list of the thread whose `collect` found it. Free lists are per thread, so taking a node from one needs no CAS. A free list holds at most `4 * batch` nodes; extra nodes go to the garbage collector. The price: a recycled node belongs to the thread that popped it, so a thread that only pushes never gets one back and allocates every time.
+**The recycler** works as in example 21. It poisons the node (`node.value = POISON; node.next = null`) and puts it on the free list of the thread whose `collect` found it. A free list holds at most `4 * batch` nodes; extra nodes go to the garbage collector. A thread that only pushes never gets a node back and allocates every time.
 
-**The list cap.** A thread's retired list holds at most `limit` nodes (default 65,536). A node retired past the cap is dropped for the garbage collector and counted by `dropped()`. In Java that is safe; in C++ it would be a leak. It is a safety net, not a bound by design: the cap test shows the list growing to the cap first (the demo's scenarios stay under it).
+**The list cap.** A thread's retired list holds at most `limit` nodes (default 65,536). A node retired past the cap is dropped for the garbage collector and counted by `dropped()`. In Java that is safe; in C++ it would be a leak. The cap is a safety net, not a bound that the algorithm gives.
 
-**The pitfall.** `retire` must tag the node with a *fresh read* of the global epoch, taken after the unlink (`tagFor`). `BrokenEpochDomain` tags with the retiring thread's pinned epoch, which may lag the global one by one.
+**The pitfall.** `retire` must tag the node with a *fresh read* of the global epoch, taken after the unlink (`tagFor`). `BrokenEpochDomain` uses the retiring thread's own pinned epoch instead. That one may be one behind the global epoch.
 
-**The schedule.** Three thread ids: reader 0, rival 1, helper 2 (only advances the epoch). The rival pushes 7 and starts `pop`: it pins at epoch 0 and reads the top node. At `stack.beforePopCas` the epoch advances to 1 (the rival is at 0, the current epoch, so nothing stops it) and the reader starts `peek`: it pins at epoch 1, reads the same node and freezes at `epoch.whilePinned`. The rival pops the node and retires it: the correct domain tags it 1, the broken one 0 (the rival's pinned epoch). The epoch advances to 2 (the only pinned thread, the reader, is at 1) and the rival collects. Tag 1 needs epoch 3, so the correct domain keeps the node. Tag 0 needs only 2, so the broken domain recycles the node under the pinned reader. The reader resumes and reads the node's value: 7, or the poison marker. `peek` is used because it has no CAS; this guide makes no claim about what the same bug does to `pop`, because no test here shows it.
+**The schedule of the demo** shows what this off-by-one does. There are three threads: a reader, a rival, and a helper that only advances the epoch.
+
+| Step | What happens | Global epoch |
+|---|---|---|
+| 1 | The rival pushes 7 and starts `pop`. It pins at epoch 0 and reads the top node | 0 |
+| 2 | The epoch advances. The rival is pinned at 0, the current epoch, so nothing stops it | 1 |
+| 3 | The reader starts `peek`. It pins at epoch 1, reads the same node and freezes | 1 |
+| 4 | The rival pops the node and retires it. The correct tag is 1; the broken one is 0, the rival's pinned epoch | 1 |
+| 5 | The epoch advances again. The reader, the only pinned thread, is at 1 | 2 |
+| 6 | The rival collects. Tag 1 needs epoch 3, so the correct domain keeps the node. Tag 0 needs only 2, so the broken domain recycles it | 2 |
+| 7 | The reader resumes and reads the node: 7, or the poison marker | 2 |
+
+The demo uses `peek` because it has no CAS. This guide makes no claim about what the same bug does to `pop`, because no test here shows it.
 
 ## 6. Picture it
 
@@ -146,15 +186,43 @@ The stall that epochs cannot avoid:
 
 ## 7. Why it is correct
 
-**The two-epoch rule.** A node a reader can still reach was unlinked after the reader's pin became visible, at a moment when the global epoch was some `g`; the retiring thread read its tag after the unlink, so the tag is at least `g`, and the node may be recycled only at epoch `g + 2`. While the reader stays pinned the epoch cannot get there. It can reach `g + 1` in two ways: the reader's cell equals `g`, or another thread had already read the cell, before the pin, in an advance that is still to finish. It cannot reach `g + 2`: that advance has to read the cell after the pin and finds a value of at most `g`, not `g + 1`. (The cell can be older than `g`, if the epoch moved between the reader's read and its write. That only makes the check stricter.) That is why the tag must come from a fresh read after the unlink: a tag taken from the retirer's own pinned epoch can be too small, as the schedule shows.
+**Why two epochs are enough.** Take a node that a pinned reader can still reach. It was unlinked after the reader's pin became visible. Say the global epoch was `g` at that moment.
 
-**Why `pin` must be a volatile write.** The reads of shared pointers that follow `pin` must not move before the write of the cell, or a thread could read a node before it announces itself. A release store would permit that reordering on hardware that reorders a store with a later load. No test here can show the difference, because x86 does not reorder that pair the way a weaker store would allow.
+1. The retiring thread read its tag after the unlink. So the tag is at least `g`, and the node may be recycled only at epoch `g + 2` or later.
+2. While the reader stays pinned, the epoch can reach `g + 1`. Either the reader's cell equals `g`, or another thread had read the cell before the pin, in an advance that was still to finish.
+3. It cannot reach `g + 2`. That advance must read the cell after the pin. It finds a value of at most `g`, not `g + 1`, and stops.
 
-**Linearization points.** `push` and `pop`: the successful CAS on `top`, and for an empty pop the read of null. `peek`: the read of `top`. `tryAdvance`: the successful CAS on the epoch. `pin`, `unpin`, `retire` and `collect` have none: they touch only thread-private data and the thread's own cell.
+The cell can even be older than `g`, if the epoch moved between the reader's read and its write. That only makes the check stricter.
 
-**Progress.** `pin` is wait-free: one read, one volatile write, no loop. `unpin` is one release store. `tryAdvance` reads `threads` cells and does at most one CAS; a failed CAS means another thread advanced the epoch, which is what it wanted. `collect` and `retire` take a bounded number of steps (at most `limit` nodes) if the `Recycler` is wait-free. `peek` is wait-free; `push` and `pop` are lock-free because a CAS can lose to another thread forever. **Reclamation is not robust:** a thread frozen while pinned lets the epoch advance at most once more, so no node retired afterwards is recycled, and the retired lists grow until the thread unpins or the cap is reached. Example 21's hazard pointers keep at most `2H` nodes waiting per thread however long a reader is frozen; here the only bound is the cap.
+This is why the tag must come from a fresh read after the unlink. A tag from the retiring thread's own pinned epoch can be too small, as the schedule shows.
 
-**What the tests cannot show.** The use-after-free is shown under a scripted schedule: on the broken domain `peek` returns the poison marker, and the same schedule on the correct domain returns 7; a second test replays the same epoch sequence on the domain alone, with no threads. Random runs check conservation, no poison and linearizability, and cannot prove the absence of a race. The stall tests refute a progress claim, never prove one, and cannot tell lock-free from wait-free. The stall is shown with exact counts: while the reader is frozen `recycledTotal()` stays 0 and the retired count equals the number of pops, then recycling resumes after the unpin. A test that freezes a reader whose path the others never touch would prove nothing; here the others pop, retire and scan the frozen reader's cell, and the test was checked against a mutant that serialises the hook under a lock, which makes it time out.
+**Why `pin` must be a volatile write.** The reads of shared pointers that follow must not move before the write of the cell. Otherwise a thread could read a node before it announces itself. A release store would permit that on hardware that lets a later load pass a store. No test here can show the difference, because x86 does not reorder that pair the way a weaker store would allow.
+
+**Where each call takes effect (linearization points).**
+
+| Call | Linearization point |
+|---|---|
+| `push`, `pop` | the successful CAS on `top`; for an empty pop the read of null |
+| `peek` | the read of `top` |
+| `tryAdvance` | the successful CAS on the epoch |
+| `pin`, `unpin`, `retire`, `collect` | none: they touch only thread-private data and the thread's own cell |
+
+**Progress.**
+
+- `pin` is one read and one volatile write; `unpin` is one release store. Both are wait-free.
+- `tryAdvance` reads one cell per thread and does at most one CAS. If that CAS fails, another thread advanced the epoch, which is what this one wanted.
+- `collect` and `retire` take a bounded number of steps (at most `limit` nodes) if the `Recycler` is wait-free.
+- `peek` is wait-free. `push` and `pop` are lock-free, because a CAS can lose to another thread forever.
+
+**Reclamation is not robust.** While a thread is frozen and pinned, the epoch can advance at most once more. So no node retired afterwards is recycled. The retired lists grow until the thread unpins or the cap is reached. Example 21 keeps at most `2H` nodes waiting per thread, however long a reader is frozen. Here the only bound is the cap.
+
+**What the tests show, and what they cannot.**
+
+- The use after free is shown under a scripted schedule: poison on the broken domain, 7 on the correct one. A second test replays the same epochs on the domain alone, without threads.
+- The stall is shown with exact counts. While the reader is frozen, `recycledTotal()` stays 0 and the retired count equals the number of pops. After the unpin, recycling resumes.
+- In that test the others pop, retire and scan the frozen reader's cell, so they really use its path. As a check, a mutant that puts the pause point under a lock makes the test time out.
+- Random runs check conservation, no poison and linearizability. They cannot prove the absence of a race.
+- Stall tests can refute a progress claim, never prove one, and cannot tell lock-free from wait-free.
 
 ## 8. Run it
 
@@ -189,7 +257,14 @@ handbook.seed=-8410159592344236507 (replay with -Dhandbook.seed=-841015959234423
 OK
 ```
 
-What to notice: in scenario 1 the reader's `peek` returns `-9223372036854775808`, the poison marker, because the node was recycled while the reader was pinned; in scenario 2 the same schedule returns 7 and the node is recycled only after the reader unpins. In scenario 3, with the reader frozen, 21,000 pops recycle nothing: 21,000 nodes wait and 21,001 were allocated (the epoch is stuck at 1, one past the reader's 0). After the reader resumes, all 21,000 are recycled. Example 21's demo ran the same workload shape with its reader frozen and kept the retired count at most `threads * 2H` (49 waiting, bound 128, 112 nodes allocated in all). Scenario 4 shows the no-stall case: most nodes are recycled and the longest list stays far below the cap, but nothing in the algorithm bounds it. The demo runs in about one second, also pinned to one CPU with `taskset -c 0`.
+What to notice:
+
+- **Scenario 1.** The reader's `peek` returns `-9223372036854775808`, the poison marker: the node was recycled while the reader was pinned.
+- **Scenario 2.** The same schedule returns 7. The node is recycled only after the reader unpins.
+- **Scenario 3.** While the reader is frozen, 21,000 pops recycle nothing: 21,000 nodes wait. The epoch is stuck at 1, one past the reader's 0. After the reader resumes, all 21,000 are recycled. Compare example 21: with its reader frozen, only 49 nodes were waiting (bound 128), and 112 were allocated in all.
+- **Scenario 4.** Without a stall, most nodes are recycled and the longest list stays far below the cap. Nothing in the algorithm bounds it, though.
+
+The demo runs in about one second, also pinned to one CPU with `taskset -c 0`.
 
 ## 9. Common mistakes
 
@@ -204,10 +279,15 @@ What to notice: in scenario 1 the reader's `peek` returns `-9223372036854775808`
 
 ## 10. When to use it
 
-In Java, do not recycle nodes; let the garbage collector do it. When you must pool (off-heap memory, native interop, buffers) and every thread leaves its critical section quickly, epochs do the least work per operation: one volatile write per operation, no re-read, and a batch scan. Use hazard pointers (example 21) when a thread can stall while holding a node and the memory a stall can pin must be bounded. The trade-off is robustness against per-operation work: epochs do less work and lose when one reader stalls (speed was not measured here). Real systems mix the two or add a way to eject a stalled thread. The JDK has no epoch class; Linux RCU and Rust's `crossbeam-epoch` use the same idea.
+In Java, do not recycle nodes; let the garbage collector do it. When you must pool (off-heap memory, native interop, buffers):
+
+- **Use epochs** when every thread leaves its pinned section quickly. They do the least work per operation: one volatile write, no re-read, and a batch scan.
+- **Use hazard pointers** (example 21) when a thread can stall while it holds a node, and the memory that a stall can hold back must be bounded.
+
+Speed was not measured here. Real systems mix the two, or add a way to eject a stalled thread. The JDK has no epoch class; Linux RCU and Rust's `crossbeam-epoch` use the same idea.
 
 ## 11. Try it yourself
 
 1. Make `tryAdvance` run on every `retire` (`batch` 1). What does a retire cost now, and what does the longest retired list become without a stalled reader?
-2. Recycle at tag plus one instead of plus two. Which test fails? The scripted schedule fails it too (demo scenario 2 reports the wrong result), so ask why: what does the frozen reader's pinned epoch have to do with the tag? Then write a smaller schedule that fails it.
+2. Recycle at tag plus one instead of plus two. Which test fails? The scripted schedule fails too (demo scenario 2 reports the wrong result). Why: what does the frozen reader's pinned epoch have to do with the tag? Then write a smaller schedule that fails.
 3. Add an `unpinIfSlow` that unpins a thread that has stayed pinned for too long and makes its next read restart. What must the reader check before it uses a node?

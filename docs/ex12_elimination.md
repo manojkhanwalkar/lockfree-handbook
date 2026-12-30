@@ -1,18 +1,36 @@
 # Example 12: The elimination backoff stack
 
+> **Before you start.** Level: core. Read first: [example 11](ex11_treiber.md); [example 9](ex09_aba.md) helps with stamped references. Terms used: [contention](glossary.md#contention), [backoff](glossary.md#backoff), [stamp](glossary.md#stamp), [lock-free](glossary.md#lock-free), [linearization point](glossary.md#linearization-point).
+
 ## 1. What you will learn
 
-You will build a stack whose threads, after losing a race for the top, try to hand their item straight to an opposite operation instead of retrying the top. A waiting pop and an arriving push swap the value and never touch the shared top. **Progress guarantee:** lock-free. **AMP chapter:** 11.
+You will build a stack whose threads use their waiting time. A thread that loses a race for the top does not simply try again. It first looks for a thread doing the opposite operation. A waiting pop and an arriving push swap the value directly and never touch the shared top.
+
+**Progress guarantee:** lock-free. **AMP chapter:** 11.
 
 ## 2. The problem
 
-In the Treiber stack (example 11) every push and pop competes for one reference. Under heavy load most CASes fail, and the failed threads hammer the same cache line again. Yet a push followed by a pop leaves the stack as it was: if a pusher and a popper could find each other, neither would need the top at all.
+In the Treiber stack (example 11) every push and every pop competes for one reference:
+
+| Step | Thread 1: `push(X)` | Thread 2: `pop()` | Thread 3: `push(Z)` |
+|---|---|---|---|
+| 1 | reads top | reads top | reads top |
+| 2 | CAS fails | CAS fails | CAS succeeds |
+| 3 | tries again | tries again | |
+
+Under heavy load most CASes fail, and the losers go straight back to the same cache line.
+
+But look at threads 1 and 2. A push followed at once by a pop leaves the stack as it was. If these two could find each other, thread 2 could take X directly, and **neither would need the top at all**. This is called *elimination*.
 
 ## 3. The idea
 
-Picture a busy till with a short queue and a small side table. If you lose your place at the till, you do not rejoin the queue at once: you put your item on the side table and wait a moment. If someone arrives who wants exactly what you are offering (you push, they pop), they take it from the table and you both leave. If someone arrives who wants the same thing as you (two pushes, or two pops), neither gains anything, so both return to the till. If nobody comes, you take your item back and rejoin the queue.
+Picture a busy till with a small side table. You lose your place at the till. Instead of rejoining the queue at once, you put your item on the side table and wait a moment.
 
-The side table is an array of one-slot meeting points (`Exchanger`). The hard part is the meeting itself: a pair swaps in one CAS, and a waiter who gives up must not lose a partner who arrives at that very instant.
+- **Someone wants exactly what you offer** (you push, they pop): they take it, and you both leave.
+- **Someone wants the same thing as you** (two pushes, or two pops): neither gains anything, so both return to the till.
+- **Nobody comes:** you take your item back and rejoin the queue.
+
+The side table is an array of one-slot meeting points (`Exchanger`). The hard part is the meeting itself. The partner completes the swap with one CAS. And a waiter who gives up must not walk away from a partner who arrives at that very instant.
 
 ## 4. Code structure
 
@@ -119,15 +137,24 @@ read BUSY(B), reset to EMPTY, return B                             EMPTY
 
 ## 7. Why it is correct
 
-**Linearization points.** A pair that exchanged takes effect at the second thread's CAS to `BUSY`, with the push ordered immediately before the pop. Both calls are running at that instant (the first is waiting, the second is inside its call), so the point lies inside both intervals, and a push followed at once by a pop leaves the stack unchanged. Everything else linearizes as in example 11: the successful CAS on the top, or the read of `null` for an empty pop. The tests check this with `LinChecker` against a stack model, using a hook that delays each top CAS so that many operations really visit the array; the test asserts that some of them were eliminated, so the pair's linearization point is exercised and not just the Treiber path.
+**Where each call takes effect (linearization points).**
 
-**Why a meeting is safe.** Only the first thread moves the slot out of `BUSY`. Two threads may try to move it out of `WAITING`: a partner (to `BUSY`) and the first thread when its time is up (to `EMPTY`). Both use a CAS on the same reference and stamp, so exactly one of them wins. At the timeout, the first thread's CAS from `WAITING` can fail only because a second thread got to `BUSY` first; it then completes the exchange. If it left instead, the second thread would have handed its item to nobody. A thread that finds `BUSY` leaves at once and uses the top.
+- **A push and a pop that met:** both at the second thread's CAS to `BUSY`, the push immediately before the pop. Both calls are running at that instant: the first thread is waiting, the second is inside its call. A push followed at once by a pop leaves the stack unchanged, so nobody else can notice.
+- **Everything else:** as in example 11, at the successful CAS on the top, or at the read of `null` for an empty pop.
 
-**Why push-push and pop-pop are harmless.** The exchanger swaps any two offers; the stack decides. A push that receives a push offer, or a pop that receives a pop offer, did not hand its item to anyone, so it goes back to the top. Offers are records, so a pop's "no item" is never confused with an empty slot.
+The tests check this with `LinChecker` against a stack model. A pause point delays each CAS on the top, so that many operations really visit the array. The test also asserts that some were eliminated, so it does not check the Treiber path alone.
 
-**Progress.** A failed CAS on the top means another operation succeeded. A visit to the array lasts at most the wait time plus a constant number of steps, whatever other threads do. A thread frozen inside a slot holds only that slot: the next visitor swaps with it (`WAITING` to `BUSY`), later visitors see `BUSY` and leave, and the frozen thread's own call resumes when it runs again. The stall test freezes a thread at `exchange.waiting` while three others run 300 push/pop pairs each, every one forced into the array. One thread can still lose every race in theory, so the guarantee is lock-free, not wait-free.
+**Why a meeting is safe.** Only the first thread moves the slot out of `BUSY`. Two threads may try to move it out of `WAITING`: a partner (to `BUSY`), and the first thread when its time is up (to `EMPTY`). Both use a CAS on the same reference and stamp, so exactly one of them wins.
 
-**Limits.** The array width and wait time are fixed; real implementations adapt them to the load. At the demo's load few operations are eliminated, and nothing here shows that elimination is faster. Padding around each slot is best effort, since the JVM chooses the object layout and no test can see it.
+If the first thread's timeout CAS fails, the only possible reason is that a partner got to `BUSY` first. So the first thread must complete the exchange. If it left instead, the partner would have handed its item to nobody. A third thread that finds `BUSY` leaves at once and uses the top.
+
+**Why push-push and pop-pop do no harm.** The exchanger swaps any two offers; the stack decides what the swap means. A push that receives a push offer has not handed its item to anyone, so it goes back to the top. The same holds for two pops. Offers are records, so a pop's "no item" is never confused with an empty slot.
+
+**Progress: lock-free.** A failed CAS on the top means that another operation succeeded. A visit to the array lasts at most the wait time plus a constant number of steps, whatever other threads do. One thread can still lose every race in theory, so the stack is not wait-free.
+
+A thread frozen inside a slot holds only that slot. The next visitor swaps with it, and later visitors see `BUSY` and leave. The stall test freezes a thread at `exchange.waiting` while three others run 300 push/pop pairs each, every one forced into the array.
+
+**Limits.** The array width and the wait time are fixed; real implementations adapt them to the load. At the demo's load few operations are eliminated, and nothing here shows that elimination is faster. The padding around each slot is best effort: the JVM chooses the object layout, and no test can see it.
 
 ## 8. Run it
 
@@ -149,7 +176,10 @@ handbook.threads=8, seed 1194384753270148923
 OK
 ```
 
-What to notice: in scenario 1 the value `2` is never on the stack; "top ops 3" counts the first push and the two rival pushes the hook used to move the top. In scenario 2 most operations still win the top, and the counts show how few reach the array at this load.
+What to notice:
+
+- **Scenario 1.** The value `2` is never on the stack. "Top ops 3" counts the first push and the two rival pushes that the pause point used to move the top.
+- **Scenario 2.** Most operations still win the top. The counts show how few reach the array at this load.
 
 ## 9. Common mistakes
 

@@ -1,13 +1,37 @@
 # Example 23: software transactional memory
 
+> **Before you start.** Level: advanced. Read first: [example 11](ex11_treiber.md); [example 4](ex04_snapshot.md) helps with consistent views. Terms used: [obstruction-free](glossary.md#obstruction-free), [livelock](glossary.md#livelock), [descriptor](glossary.md#descriptor), [snapshot](glossary.md#snapshot), [linearization point](glossary.md#linearization-point).
+
 ## 1. What you will learn
-You will build a small transactional memory: a block of code reads and writes several shared objects and either all of its writes happen at once or none do. **Progress guarantee:** obstruction-free (a transaction that runs alone finishes; two can keep aborting each other). **AMP chapter:** 20.
+
+You will build a small software transactional memory (STM). A block of code reads and writes several shared objects, and either all of its writes happen at once or none do.
+
+**Progress guarantee:** obstruction-free. A transaction that runs alone finishes; two can keep aborting each other. **AMP chapter:** 20.
 
 ## 2. The problem
-Moving money between two accounts needs two writes. With a lock per account you must lock in a fixed order, a stalled holder blocks everyone, and a lock around everything serialises all work. With plain CAS on each account an auditor can add up one account before the transfer and the other after it, and see a total that never existed.
+
+A thread moves 10 from account A to account B while an auditor adds up both. Each account is changed with its own CAS:
+
+| Step | Transfer | Auditor | A | B |
+|---|---|---|---|---|
+| 1 | | | 60 | 40 |
+| 2 | A: 60 → 50 | | 50 | 40 |
+| 3 | | reads A = 50 and B = 40: total **90** | 50 | 40 |
+| 4 | B: 40 → 50 | | 50 | 50 |
+
+The true total was always meant to be 100.
+
+Locks can fix this, at a price. With one lock per account you must always lock in a fixed order, and a stalled holder blocks everyone who needs that account. One lock around everything makes all transfers wait for each other.
 
 ## 3. The idea
-Treat the block like a draft contract. Each transaction works on private copies of the objects it opens. Nobody sees a draft. One atomic step, flipping the transaction's status from `ACTIVE` to `COMMITTED`, turns all its drafts into the real values together. If a rival needs an object you are drafting, the rival may flip your status to `ABORTED` instead, and all your drafts vanish. Nobody ever waits for a lock, so a frozen thread cannot hold anyone up for more than a short, bounded wait.
+
+Treat the block like a draft contract.
+
+1. The transaction works on **private copies** of the objects it opens. Nobody else uses these drafts.
+2. **Commit** is one atomic step: the transaction's status goes from `ACTIVE` to `COMMITTED`. That turns all its drafts into the real values together.
+3. A rival that needs an object you are drafting may flip your status to `ABORTED` instead. Then all your drafts are void, and you start again.
+
+Nobody waits for a lock. The rival waits at most for a short, bounded time before it aborts you. So a frozen thread cannot hold anyone up for long.
 
 ## 4. Code structure
 | Class | Role |
@@ -19,10 +43,15 @@ Treat the block like a draft contract. Each transaction works on private copies 
 | `TransactionAbortedException` | Control flow: tells a doomed body to stop. |
 | `Bank`, `Cell` | The demo workload and its value type (package-private). |
 
-It uses `handbook.common.Hook` (points `stm.afterOpen`, `stm.beforeCommit`), plus `Workers`, `StallTest`, `LinChecker` and `Config` in the tests and demo. The spec writes `Atomically.run(...)`; here `run` is a method of an instance, because the manager and the hook belong to the instance (see `DEVIATIONS.md`).
+It uses `handbook.common.Hook` (pause points `stm.afterOpen`, `stm.beforeCommit`). The tests and the demo add `Workers`, `StallTest`, `LinChecker` and `Config`. `run` is a method of an `Atomically` instance, because the manager and the hook belong to the instance (see [`DEVIATIONS.md`](../DEVIATIONS.md)).
 
 ## 5. Code walkthrough
-**Opening an object** (`TxObject.open`). Read the locator; the current value is the new version if its owner committed and the old version if it aborted. If the owner is still active, ask the contention manager. Otherwise copy the current value, CAS in a locator that names you as owner, then re-check your own status.
+**Opening an object** (`TxObject.open`). Each shared object points to an immutable **locator**: its owner, the old version and the new version.
+
+1. Read the locator. If its owner committed, the new version is current. If the owner aborted, the old version is.
+2. If the owner is still active, ask the contention manager: wait, or abort the owner?
+3. Copy the current value and CAS in a locator that names you as the owner.
+4. Check your *own* status again.
 
 ```java
     int attempt = 0;
@@ -82,7 +111,11 @@ It uses `handbook.common.Hook` (points `stm.afterOpen`, `stm.beforeCommit`), plu
   }
 ```
 
-**The retry loop** (`Atomically.run`). A body that throws aborts its attempt and the exception propagates without a retry. An abort found by the body or by the commit CAS retries, with the manager's delay between attempts, and after `maxAttempts` aborted attempts the call gives up with `ContentionException`. The bound counts attempts, not time: `open` loops inside one attempt while the owner stays active, so a manager must eventually answer true for the same owner (a manager that always answers false can hang `open` for as long as that owner is active).
+**The retry loop** (`Atomically.run`).
+
+- A body that throws aborts its attempt, and the exception goes to the caller without a retry.
+- An attempt that a rival aborted is retried, with the manager's delay in between. After `maxAttempts` aborted attempts the call gives up with a `ContentionException`.
+- The bound counts attempts, not time. `open` loops inside one attempt while the owner stays active. So a manager must eventually answer true for the same owner. One that always answers false can hang `open` for as long as that owner is active.
 
 ```java
     for (int attempt = 0; attempt < maxAttempts; attempt++) {
@@ -138,13 +171,36 @@ T2:                     re-check status → ABORTED → throw, retry   ... and s
 ```
 
 ## 7. Why it is correct
-- **Atomic commit.** Every object a transaction wrote points to a locator naming it. Its status flips once, so all writes become current at the one CAS in `commit` (the linearization point of the whole transaction, and of `run` when it returns normally). An aborted transaction's drafts are never read as current.
-- **Exclusive ownership of every object, reads included.** Once a transaction owns an object nobody can change it without first aborting that transaction. So if the transaction is still `ACTIVE` after opening its latest object, all objects it holds were unchanged since it opened them, and they form one consistent moment. That is why there is no read set and no validation.
-- **The trade-off (simplification).** Because a read also takes ownership, two transactions that only read the same object abort or wait for each other. There is no read parallelism. A production STM lets readers share and pays for that with a validation pass at commit. Here, reads cost parallelism and validation is gone.
-- **Zombies.** A transaction that was aborted but has not noticed is a zombie. Step 4 stops it at its next `open`, so it never receives a version from a different moment than the objects it already holds. Until then it may keep running on its earlier copies: a stale but consistent view. A body that loops without ever opening an object or returning can keep running on that view; do not write such bodies. Its commit CAS fails in any case. A body must also have no side effects outside transactional objects, because it may run several times.
-- **Progress.** `abort`, `commit` and `peek` are wait-free (one CAS or read). `open` is obstruction-free: alone it finishes, a conflict makes it wait (bounded by the manager) or abort. `run` is obstruction-free; two transactions can abort each other forever, and the manager makes that unlikely, not impossible. The attempt bound turns endless abort-and-retry into an exception; it does not bound a manager that never aborts an active owner.
-- **Linearization points.** `open` taking ownership: the locator CAS. `commit`: the status CAS. `abort`: its CAS. `peek`: the read of the locator (or the owner's commit CAS, if the owner commits between peek's two reads; the status read only picks the version of that moment).
-- **What the tests can see.** The linearizability test (`LinChecker`) covers the committed operations; the invariants (total of all accounts, sum of a pair checked inside every attempt) cover atomicity and consistent views; the stall test freezes an owner and needs the others to finish. A stall test can refute obstruction-freedom, never prove it. The scripted livelock needs no luck, but how often real threads livelock is not measured by any test.
+
+**Atomic commit.** Every object a transaction wrote points to a locator that names it. Its status flips once, so all its writes become current at the one CAS in `commit`. An aborted transaction's drafts are never read as current.
+
+**A consistent view, without validation.** Once a transaction owns an object, nobody can change that object without first aborting the transaction. So if the transaction is still `ACTIVE` after it opened its latest object, none of its objects changed since it opened them. Together they show one consistent moment.
+
+**The price of this simplification.** Reading an object also takes ownership. So two transactions that only read the same object still abort or wait for each other. A production STM lets readers share, and pays for that with a validation pass at commit.
+
+**Zombies.** A zombie is a transaction that was aborted but has not noticed.
+
+- Step 4 stops it at its next `open`. So it never receives a version from a different moment than the objects it already holds.
+- Until then it may keep running on its earlier copies: a view that is old but consistent. In any case its commit CAS fails.
+- A body that loops without ever opening an object or returning can keep running on that view. Do not write such bodies.
+- A body must have no side effects outside transactional objects, because it may run several times.
+
+**Where each call takes effect (linearization points).**
+
+| Call | Linearization point |
+|---|---|
+| `run`, when it returns normally | the status CAS in its `commit` |
+| `open`, taking ownership | the locator CAS |
+| `abort` | its CAS |
+| `peek` | the read of the locator, or the owner's commit CAS if the owner commits between `peek`'s two reads |
+
+**Progress.**
+
+- `abort`, `commit` and `peek` are wait-free: one CAS, or reads without a loop.
+- `open` is obstruction-free. Alone it finishes. In a conflict it waits, bounded by the manager, or aborts the rival.
+- `run` is obstruction-free. Two transactions can abort each other forever. The manager makes that unlikely, not impossible. `maxAttempts` turns endless aborting into an exception, but it does not bound a manager that never aborts an active owner.
+
+**What the tests can see.** The linearizability test covers the committed operations. The invariants (the total of all accounts, and the sum of a pair checked inside every attempt) cover atomicity and consistent views. The stall test freezes an owner and needs the others to finish; it can refute obstruction-freedom, never prove it. The livelock in the demo is scripted. How often real threads livelock is not measured by any test.
 
 ## 8. Run it
 ```
@@ -165,7 +221,12 @@ seed -1100875437591924601
   without the re-check the body saw a sum of 110 (never 100)
   with the re-check the body was stopped before it saw y: true
 ```
-Notice: the total never changes; the scripted aggressive pair commits nothing and gives up, while the polite manager lets the same rival finish and commits with no abort; a frozen owner is aborted and the others finish; and without step 4 the body sees 110, a sum that never existed.
+What to notice:
+
+- **Scenario 1.** The total never changes.
+- **Scenario 2.** The scripted aggressive pair commits nothing and gives up. The polite manager lets the same rival finish and then commits with no abort.
+- **Scenario 3.** The frozen owner is aborted, and the others finish.
+- **Scenario 4.** Without step 4 the body sees 110, a sum that never existed.
 
 ## 9. Common mistakes
 - **Skipping the status re-check after `open`** (step 4). A doomed transaction then computes with objects from different moments; scenario 4 shows the sum 110.
@@ -176,7 +237,11 @@ Notice: the total never changes; the scripted aggressive pair commits nothing an
 - **Assuming the manager guarantees progress.** It does not; `maxAttempts` is the backstop.
 
 ## 10. When to use it
-The JDK has no STM. For one variable use `AtomicReference`; for several values that change together, a lock or an immutable snapshot swapped by one CAS is usually simpler and faster. Use an STM design when composing atomic operations on many independent objects matters more than raw speed. Real STMs (Clojure refs, Haskell STM) let readers share.
+The JDK has no STM.
+
+- For one variable use `AtomicReference`.
+- For several values that change together, a lock or an immutable snapshot swapped by one CAS is usually simpler and faster.
+- Consider an STM when combining atomic operations on many independent objects matters more than raw speed. Real STMs (Clojure refs, Haskell STM) let readers share.
 
 ## 11. Try it yourself
 1. Add a `Greedy` manager: the transaction with the lower id wins and the younger waits. Can you script a livelock for it?

@@ -1,20 +1,45 @@
 # Example 10: Bitonic counting network
 
+> **Before you start.** Level: core. Read first: [example 8](ex08_counters.md). Terms used: [fetch-and-add](glossary.md#fetch-and-add), [contention](glossary.md#contention), [quiescently consistent](glossary.md#quiescently-consistent), [linearizable](glossary.md#linearizable), [wait-free](glossary.md#wait-free).
+
 ## 1. What you will learn
 
-You will build a shared counter that has no single hot memory location. Threads pass through a fixed grid of tiny switches called balancers, and each exit wire hands out its own share of the numbers. **Progress guarantee:** wait-free where the hardware provides fetch-and-add (a fixed number of steps, no loop); the counter is quiescently consistent, not linearizable. **AMP chapter:** 12.
+You will build a shared counter that has no single hot memory location. Threads pass through a fixed grid of tiny switches called **balancers**, and each exit hands out its own share of the numbers.
+
+**Progress guarantee:** wait-free where the hardware provides fetch-and-add: a fixed number of steps, no loop. The counter is quiescently consistent, not linearizable. **AMP chapter:** 12.
 
 ## 2. The problem
 
-One counter that every thread increments is a single cache line that every core fights over. A lock makes it worse, and a fetch-and-add on one cell, though wait-free, still serialises all the traffic on that cell. You want the traffic spread over many cells while every number is still handed out exactly once and none is skipped.
+Many threads each need a unique number: 0, 1, 2 and so on.
+
+- **A lock** around a counter makes everyone wait for its holder.
+- **One fetch-and-add** (`getAndIncrement`) is wait-free. But every core still updates the same cache line, so all the traffic goes through one place.
+- **A striped counter** (example 8) spreads the traffic, but it can only add up a total. It cannot hand out unique numbers.
+
+We want the traffic spread over many cells while every number is still handed out exactly once and none is skipped.
 
 ## 3. The idea
 
-Picture a railway junction where trains arrive at one track and a switch sends them alternately left and right. After the switch, each side carries half of the traffic. Chain switches together in the right pattern and the traffic leaving the whole grid is spread evenly over the exit tracks, however the trains arrived. At each exit track, a small ticket machine hands out `i, i + w, i + 2w, ...` where `i` is the track number and `w` the number of tracks. When the grid is quiet (nothing is travelling), the tickets given out are exactly `0, 1, 2, ...` with no gaps.
+Picture a railway junction. Trains arrive on one track, and a switch sends them alternately left and right. After the switch, each side carries half of the traffic. Chain such switches in the right pattern, and the trains leave evenly spread over the exit tracks, however they arrived.
 
-A *balancer* is the switch. The *step property* is the shape of the exit counts at rest: wire 0 has the most, counts never rise as the wire number grows, and the first and last differ by at most one. A bitonic network of width `w` (a power of two) has this property because two half-size networks feed a *merger* that evens out their two step-shaped outputs.
+At each exit stands a small ticket machine. With `w` exits, the machine at exit `i` hands out `i, i + w, i + 2w, ...`. With 4 exits:
 
-The price: the counter is only *quiescently consistent*. If thread A is slow inside the network, a thread that starts later can get a smaller number than a thread that already finished. Demo shows it.
+| Exit | Tickets |
+|---|---|
+| 0 | 0, 4, 8, ... |
+| 1 | 1, 5, 9, ... |
+| 2 | 2, 6, 10, ... |
+| 3 | 3, 7, 11, ... |
+
+If the exits are used evenly, starting at exit 0, the tickets are exactly 0, 1, 2, ... with no gaps.
+
+Three terms:
+
+- A **balancer** is one switch.
+- The **step property** says what "evenly" means when nothing is travelling. Exit 0 has the highest count, counts never rise as the exit number grows, and the first and the last differ by at most one.
+- A **bitonic network** of width `w` (a power of two) has the step property. It consists of two networks of half the width, whose outputs go through a **merger** that evens them out.
+
+**The price.** The counter is only quiescently consistent. If thread A is slow inside the network, a thread that starts later can get a smaller number than a thread that has already finished. The demo shows it.
 
 ## 4. Code structure
 
@@ -61,7 +86,7 @@ The first arrival gets an even previous value and goes to the top, the second go
   }
 ```
 
-The top half of the inputs sends even wires to `half[0]` and odd wires to `half[1]`; the bottom half does the opposite. Output `k` of both halves meets in `layer[k]`, which splits it into wires `2k` and `2k + 1`.
+Follow the comments in the code: the two halves of the inputs send their even and odd wires in opposite ways. That is what evens out the counts.
 
 **Bitonic.traverse** (verbatim):
 
@@ -122,7 +147,13 @@ Two threads at width 2 (the single balancer, then two wire counters):
 
 ## 7. Why it is correct
 
-Every balancer's fetch-and-add is a linearization point of that balancer step. The step property follows by induction: if the two inputs of a merger have the step property, its output has it too, and a balancer turns any count into an alternating split. At rest, wire `i` has handed out `i, i + w, ...` for its count, and the step property says the counts fill the numbers `0..n-1` exactly once. Progress: depth is fixed and every step is one fetch-and-add, so a call takes the same number of steps whatever other threads do. A frozen thread already past the network holds nothing; the stall test shows others finish. The counter has no single linearization point per call: that is why it is not linearizable.
+**Balancers.** Each balancer step takes effect at its fetch-and-add. Arrivals alternate between the two outputs exactly.
+
+**No number is lost or doubled.** The step property follows by induction: if both inputs of a merger have it, its output has it too. At rest, exit `i` has handed out `i, i + w, ...` as many times as its count says. With the step property, the tickets of all exits together are exactly the numbers `0..n-1`, each once.
+
+**Progress.** The depth of the network is fixed, and every step is one fetch-and-add. So a call takes the same number of steps whatever other threads do. A thread frozen after the network holds nothing, and the stall test shows that the others finish.
+
+**Not linearizable.** No single instant can be named at which each call takes effect in ticket order. Section 6 shows a run in which B returns 1 before C starts, and C still returns 0.
 
 ## 8. Run it
 
@@ -144,7 +175,10 @@ A is released and returns 2: tickets are still unique
 OK
 ```
 
-Notice: the tokens per wire have the step shape (here 40007 tokens, so wires 0 to 6 have one more than wire 7), and in the width-2 run B returned 1 before C started, yet C returned 0.
+What to notice:
+
+- **The step property.** There were 40007 tokens, so wires 0 to 6 have one more than wire 7.
+- **Not linearizable.** B returned 1 before C started, yet C returned 0.
 
 ## 9. Common mistakes
 
@@ -155,7 +189,7 @@ Notice: the tokens per wire have the step shape (here 40007 tokens, so wires 0 t
 
 ## 10. When to use it
 
-The closest JDK class is `java.util.concurrent.atomic.LongAdder`, which stripes a sum but cannot give out unique tickets. Use a counting network only to study the idea or when you need unique tickets with no hot spot at very high contention; one `AtomicLong.getAndIncrement` is simpler and linearizable and is usually enough.
+In nearly all programs one `AtomicLong.getAndIncrement` is enough: it is simpler, and it is linearizable. Use a counting network to study the idea, or when you need unique tickets with no hot spot at very high contention. The closest JDK class is `LongAdder`, which stripes a sum but cannot hand out unique tickets.
 
 ## 11. Try it yourself
 

@@ -2,17 +2,36 @@
 
 Package `handbook.ex07_universal_wf`. Source: `WaitFreeUniversal.java`, `Demo.java`.
 
+> **Before you start.** Level: advanced. Read first: [example 6](ex06_universal_lf.md). Terms used: [announce](glossary.md#announce), [helping](glossary.md#helping), [consensus](glossary.md#consensus), [wait-free](glossary.md#wait-free), [starvation](glossary.md#starvation).
+
 ## 1. What you will learn
 
-You will see how any sequential object (a queue, a map) becomes a concurrent one in which every call finishes after a bounded number of loop iterations, because threads *announce* their work and *help* each other. Progress guarantee: **wait-free** for the log step (see section 7 for the replay). AMP chapter: 6.
+You will turn any deterministic single-threaded object (a queue, a map) into a concurrent one in which no call can be starved. Every call finishes after a bounded number of loop iterations, because threads *announce* their work and *help* each other.
+
+**Progress guarantee:** wait-free for the log step; section 7 explains what that means for the replay. **AMP chapter:** 6.
 
 ## 2. The problem
 
-The lock-free universal construction (example 6) lets one thread propose its own operation again and again. It is always some thread that wins, but it may never be you. To make *every* call finish, the threads that are ahead must carry the slow ones along.
+In example 6 a thread proposes its own operation for the next place in the log. If it loses, it tries again. Some thread always wins, but it may never be you:
+
+| Place in the log | Fast thread | Slow thread | Winner |
+|---|---|---|---|
+| 5 | proposes F1 | proposes S | F1 |
+| 6 | proposes F2 | proposes S again | F2 |
+| 7 | proposes F3 | proposes S again | F3 |
+| ... | | | |
+
+If *every* call must finish, the threads that are ahead must carry the slow ones along.
 
 ## 3. The idea
 
-Picture a numbered ticket line where each place in the line has an owner: place 1 belongs to thread 1, place 2 to thread 2, and so on around the table (`position mod n`). Before queuing, each thread writes its request on its own note (`announce`). When filling a place, everyone first looks at the note of that place's owner. If the owner has a request that is not in the line yet, everybody puts *that* request in the place, not their own. The owner's turn comes within `n` places, so a request cannot wait longer than that, however slow its thread is.
+Picture a line with numbered places, where each place has an owner who gets priority there. With `n` threads, place `p` belongs to thread `p mod n`.
+
+1. **Announce.** Before you queue, write your request on your own note, where everyone can read it.
+2. **Help the owner.** When a place is to be filled, everyone first looks at the note of that place's owner. If the owner has a request that is not in the line yet, everybody proposes *that* request, not their own.
+3. **Otherwise propose your own.**
+
+Your own place comes up within `n` places. Then everybody proposes your request. So it cannot wait longer than that, however slow your thread is.
 
 ## 4. Code structure
 
@@ -54,9 +73,11 @@ while (mine.seq == 0) {
 }
 ```
 
-Every thread that reaches `before` proposes the same preferred node if the owner is waiting, so the successor is the owner's node. Writing `next` before `seq` means a thread that sees a position also sees the link to it. Several threads write the same values; the repeats are harmless.
+If the owner of the place is waiting, every thread that reaches `before` proposes the owner's node, so that node becomes the successor.
 
-**Replay.** After the loop the thread applies, to its own private state, every log node after the last one it replayed, up to its own, and returns its own result. It keeps the position, so it never replays a node twice.
+Writing `next` before `seq` means that a thread that sees a position also sees the link to it. Several threads may write these fields. They all write the same values, so the repeats are harmless.
+
+**Replay.** After the loop, the thread brings its private copy up to date. It applies every log node after the last one it replayed, up to its own node, and returns its own result. It remembers the position, so it never replays a node twice.
 
 ## 6. Picture it
 
@@ -85,17 +106,29 @@ decide: B wins, seq 3
 
 ## 7. Why it is correct
 
-*Linearization point:* the successful CAS in the `OneShotCas` of the node that precedes the operation's node. It fixes the node's place; the log order is the order of those decisions, and every thread replays that order on its own copy, so results match a sequential run.
+**Where a call takes effect (linearization point).** The successful CAS in the `OneShotCas` of the node *before* the operation's node. It fixes the node's place in the log. Every thread replays the log in that order on its own copy, so the results match a sequential run.
 
-*Progress, the loop:* each iteration is one wait-free consensus call. After thread `i` announces, it reads the highest known node. From there every new position `s` is filled with the pending node of thread `s mod n` if it has one, so within `n` positions position `i`'s turn arrives and its node is chosen by everybody. One more iteration can be spent catching up on a decision made between the announcement and the read, hence `n + 1`. The tests assert that no call exceeds the bound; the demo run showed 9 for `n = 8`.
+**Progress of the loop: at most `n + 1` iterations.** Each iteration is one wait-free consensus call.
 
-*Progress, the replay:* this is separate. The replay is wait-free (it takes no locks and waits for nobody) but it is not bounded in `n`: once the node is linearized its length is fixed by how many operations *others* completed since this thread's last call, and a thread that was away a long time replays a lot. Call the whole `apply` wait-free in its shared-memory steps, not bounded in `n` or in elapsed time. An operation that throws stays in the log: replay saves its position first, drops the exception on threads that are not the caller, and rethrows it only to the caller. The one exception is a thread that runs out of stack or memory during the replay: that error is its own, its copy may be half updated, so the error is always passed on and its later calls are refused. (Hardware note: nothing here needs more than a CAS; the guarantee holds on any machine with one.)
+1. Thread `i` announces, then reads the highest known node.
+2. From there, every new position `s` goes to the pending node of thread `s mod n`, if it has one.
+3. Within `n` positions it is thread `i`'s turn, and everybody chooses its node.
+4. One more iteration can be spent catching up on a decision made between the announcement and the read. Hence `n + 1`.
 
-*Why one node cannot appear twice:* a node is proposed only while its `seq` is 0, and `seq` is set by every thread that passes the position where the node was decided, before it moves on. A thread that proposes a node just after another thread decided its position finds the cell already decided: `decide` returns the stored winner, not the proposal, so the late proposal is dropped and the node is linked only once, after its predecessor. `seq` is a `long`, so positions do not wrap in any run that fits in memory.
+The tests assert that no call exceeds the bound. The demo run in section 8 reached 9 with `n = 8`.
 
-*The announce-then-read order:* the `n + 1` bound relies on announcing before reading the highest position. A test cannot check that order: swapping the two steps still passes every test here, because a call whose node is already in the log needs no iterations and the only gap that could hurt (between the read and the announce) has no pause point. It is a code-review invariant, noted in a comment in `apply`.
+**Progress of the replay: wait-free, but not bounded in `n`.** The replay takes no locks and waits for nobody. Once the node has its place, the length of the replay is fixed: it is the number of operations *others* completed since this thread's last call. A thread that was away for a long time replays a lot. So call the whole `apply` wait-free in its shared-memory steps, but not bounded in `n` or in elapsed time. The guarantee needs nothing more from the hardware than a CAS.
 
-*ABA:* nodes are never reused while referenced; garbage collection makes a CAS that sees the same node see the same node.
+**What happens when an operation throws.**
+
+- The operation stays in the log. The replay saves its position first. Threads that merely replay the operation drop the exception; only the caller gets it.
+- Running out of stack or memory during a replay is different. That error belongs to the thread it happened to, and its copy may be half updated. So the error is always passed on, and the thread's later calls are refused.
+
+**Why a node cannot appear twice.** A node is proposed only while its `seq` is 0. Every thread that passes the position where the node was decided sets `seq` before it moves on. What if a thread proposes a node just after another thread decided its position? It finds the cell already decided. `decide` returns the stored winner and drops the late proposal. So the node is linked only once, after its predecessor. `seq` is a `long`, so positions do not wrap in any run that fits in memory.
+
+**Announce first, then read.** The bound `n + 1` relies on announcing *before* reading the highest position. No test here can check that order: swapping the two steps still passes every test. A call whose node is already in the log needs no iterations, and the only gap that could hurt has no pause point. So this is a rule to check in code review, and a comment in `apply` says so.
+
+**No ABA problem.** Nodes are never reused while a thread refers to them, so a CAS that sees the same reference sees the same node.
 
 ## 8. Run it
 
@@ -113,14 +146,19 @@ most iterations any call needed: 9 (slow thread: 7; bound n + 1 = 9)
 OK
 ```
 
-Notice that the bound is reached but not passed, and the slow thread needs fewer iterations than the worst call because its calls are often finished by helpers. The numbers depend on the machine. The demo does not run example 6 for a side-by-side count (see `DEVIATIONS.md`).
+What to notice:
+
+- The worst call reaches the bound of 9 but does not pass it.
+- The slow thread needs fewer iterations than the worst call, because helpers often finish its calls.
+
+The numbers depend on the machine. The demo does not run example 6 for a side-by-side count (see [`DEVIATIONS.md`](../DEVIATIONS.md)).
 
 ## 9. Common mistakes
 
 - **Not announcing first.** Without the announcement helpers have nothing to help, and a call can lose every race.
 - **Setting `seq` before `next`.** A reader could see a position whose link is still empty and fail on the replay.
 - **Proposing a node already in the log.** The same operation would run twice. Check `seq == 0` first.
-- **Forgetting the retained log.** An idle thread keeps its old replay position, so the log behind it cannot be collected. Memory grows until every thread has called `apply` again; only then can the garbage collector take the old part of the log. A thread whose copy was closed (section 7) cannot call again, so from then on the log is kept from its position onwards.
+- **Forgetting the retained log.** An idle thread keeps its old replay position, so the log from there on cannot be collected. Memory grows until every thread has called `apply` again. A thread whose copy was closed after an error (section 7) cannot call again, so from then on the log is kept from its position onwards.
 - **Non-deterministic operations.** Each thread runs every operation on its own copy; random or time-based operations give different copies.
 - **Counting the bound as a time bound.** It limits loop iterations, not the length of the replay.
 

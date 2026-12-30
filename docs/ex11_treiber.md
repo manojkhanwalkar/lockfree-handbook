@@ -1,18 +1,37 @@
 # Example 11: The Treiber stack
 
+> **Before you start.** Level: intro. Read first: [example 1](ex01_progress.md). Terms used: [CAS loop](glossary.md#cas-loop), [node](glossary.md#node), [lock-free](glossary.md#lock-free), [linearization point](glossary.md#linearization-point), [ABA](glossary.md#aba).
+
 ## 1. What you will learn
 
 You will build a stack that many threads can push to and pop from at once, with no lock. One compare-and-set (CAS) on a single reference is the whole trick. **Progress guarantee:** lock-free (`peek` is wait-free). **AMP chapter:** 11.
 
 ## 2. The problem
 
-A stack guarded by one lock is simple, but a thread that is paused while holding the lock (preempted, or stuck in a garbage-collection pause) stops every other thread. A naive stack with no lock is worse: two threads that both read the top and both write the new top silently lose one push, or return the same element twice.
+A stack is a chain of nodes and one shared variable, `top`. Without any protection, two pushes can overwrite each other:
+
+| Step | Thread 1 pushes X | Thread 2 pushes Y | `top` |
+|---|---|---|---|
+| 1 | reads top = C | | C |
+| 2 | | reads top = C | C |
+| 3 | writes top = X (X points to C) | | X |
+| 4 | | writes top = Y (Y points to C) | Y |
+
+The stack is now Y, C. **X is lost**, although its push returned normally. Two pops can go wrong in the same way and return the same element twice.
+
+One lock around the stack fixes this. But a thread that stalls while it holds the lock stops every other thread.
 
 ## 3. The idea
 
-Think of a stack of plates with one sign-up sheet that says which plate is on top. To add a plate, you note the current top, put your plate on it, and then change the sheet **only if the sheet still says what you noted**. If someone else changed the sheet meanwhile, your plate is on an old pile: take it back, look again, and retry. Nobody ever waits for another person to finish; a failed attempt always means someone else succeeded.
+Think of a stack of plates and one sheet of paper that says which plate is on top. To add a plate:
 
-That "change only if unchanged" step is compare-and-set. Everything private (building the node, reading the node below) happens before it; the CAS is the single moment the change becomes visible.
+1. Note which plate the sheet names.
+2. Prepare your plate so that it will sit on that one.
+3. Change the sheet to name your plate, **only if it still says what you noted**.
+
+If someone changed the sheet meanwhile, step 3 fails. You look again and start over. Nobody waits for another person to finish, and a failed attempt always means that someone else succeeded.
+
+Step 3 is a **compare-and-set** (CAS). Everything before it is private. The CAS is the single moment at which the change becomes visible.
 
 ## 4. Code structure
 
@@ -63,7 +82,9 @@ while (true) {
 }
 ```
 
-**Peek** is one read of `top`. A failed CAS is never an error: it only says the top moved, so we read again. Backoff is created lazily, so the uncontended path allocates nothing extra.
+**Peek** is one read of `top`.
+
+A failed CAS is not an error. It only says that the top moved, so we read again. The `Backoff` object is created after the first failure, so a push or pop that wins at once allocates nothing extra for it.
 
 ## 6. Picture it
 
@@ -97,11 +118,18 @@ CAS(C, X) succeeds  <-- LP                                   X
 
 ## 7. Why it is correct
 
-**Linearization points.** A push or a non-empty pop takes effect at its successful CAS; an empty pop and a `peek` take effect at their read of `top`. Each is a single atomic step inside the call, so the calls can be put in one order that obeys real time and the LIFO rules. The tests check this with `LinChecker` against a stack model.
+**Where each call takes effect (linearization points).**
 
-**Why the CAS is safe.** Nodes never change after construction, so if `top` still equals the node we read, the stack below it is exactly what we read. The classic ABA problem (top goes A, B, A again but with different contents below) cannot happen: Java's garbage collector will not reuse node `A` while we hold a reference to it, and a re-pushed value gets a fresh node. Example 9 shows ABA when nodes are pooled.
+- A push, or a pop that returns a value: its successful CAS.
+- A pop that finds the stack empty, and a `peek`: the read of `top`.
 
-**Progress.** A CAS fails only if another push or pop succeeded in between, so in every step at least one thread finishes: lock-free. A thread frozen before its CAS holds nothing, so it blocks nobody (the stall tests freeze threads at `push.beforeCas` and `pop.beforeCas`). One thread can in theory lose every race forever, which is why this is lock-free and not wait-free.
+Each is one atomic step inside the call. So the calls can be put in one order that respects real time and the last-in, first-out rule. The tests check this with `LinChecker` against a stack model.
+
+**Why the CAS is safe.** Nodes never change after construction. So if `top` still equals the node we read, the stack below it is exactly what we read.
+
+**Why there is no ABA problem.** ABA means that `top` goes from A to B and back to A, with different contents below. That cannot happen here. The garbage collector will not reuse node A while we hold a reference to it, and pushing the same value again creates a fresh node. Example 9 shows ABA with pooled nodes.
+
+**Progress: lock-free.** A CAS fails only if another push or pop succeeded in between, so some call always finishes. A thread frozen before its CAS holds nothing and blocks nobody; the stall tests freeze threads at `push.beforeCas` and `pop.beforeCas`. One thread can in theory lose every race forever. That is why the stack is lock-free and not wait-free.
 
 ## 8. Run it
 
@@ -125,7 +153,10 @@ treiber push/pop: 931,187 ops/s (indicative only, not a benchmark)
 OK
 ```
 
-What to notice: attempt 1 is the push that loses, because a rival push (attempt 2) moved the top during the hook. Attempt 3 is the retry, which lands `1` on top of `99`, so `1` pops first. In scenario 2, popped plus left over equals everything pushed, with no duplicates.
+What to notice:
+
+- **Scenario 1.** Attempt 1 is the push that loses, because a rival push (attempt 2) moved the top during the pause. Attempt 3 is the retry. It lands `1` on top of `99`, so `1` pops first.
+- **Scenario 2.** Popped plus left over equals everything pushed, with no duplicates.
 
 ## 9. Common mistakes
 

@@ -1,20 +1,42 @@
 # Example 24: Multi-word compare-and-set
 
+> **Before you start.** Level: advanced. Read first: [example 13](ex13_msqueue.md) for helping, [example 9](ex09_aba.md) for ABA. Terms used: [descriptor](glossary.md#descriptor), [helping](glossary.md#helping), [CAS](glossary.md#cas), [ABA](glossary.md#aba), [lock-free](glossary.md#lock-free).
+
 ## 1. What you will learn
 
-You will change several independent cells together, all or nothing, without a lock. The trick is a *descriptor*: a note left in each cell that says what the whole operation is, so any thread that bumps into it can finish the job. **Progress guarantee:** lock-free (`compareAndSet` and `read`; not wait-free). **AMP chapter:** beyond AMP (Harris, Fraser and Pratt, "A Practical Multi-Word Compare-and-Swap Operation", DISC 2002).
+You will change several independent cells together, all or nothing, without a lock. The trick is a **descriptor**: a note left in each cell that says what the whole operation is. Any thread that bumps into the note can finish the job.
+
+**Progress guarantee:** lock-free, not wait-free (`compareAndSet` and `read`). **AMP chapter:** beyond AMP (Harris, Fraser and Pratt, "A Practical Multi-Word Compare-and-Swap Operation", DISC 2002).
 
 ## 2. The problem
 
-One `AtomicReference.compareAndSet` changes one word. To move a unit from account A to account B you must change two words, and nothing in the hardware does that. Two plain CAS calls leave a gap in which another thread sees A reduced and B not yet increased: the total is wrong for a moment, and if the thread dies in the gap, for ever. A lock closes the gap, but a thread frozen inside the lock stops everyone.
+One `AtomicReference.compareAndSet` changes one variable. To move a unit from A to B you must change two:
+
+| Step | Transfer | A | B | Total |
+|---|---|---|---|---|
+| 1 | | 5 | 3 | 8 |
+| 2 | CAS(A, 5, 4) | 4 | 3 | **7** |
+| 3 | *stalls* | 4 | 3 | **7** |
+| 4 | CAS(B, 3, 4) | 4 | 4 | 8 |
+
+Between the two CASes every other thread sees a wrong total. If the thread dies in the gap, the total stays wrong. A lock closes the gap, but a thread frozen inside the lock stops everyone.
 
 ## 3. The idea
 
-Think of a shared whiteboard with one box per cell. To make a joint change you write the same sticky note, "operation #7: A from 5 to 4, B from 3 to 4", on each box you need, lowest box number first. The note has a status stamp: *undecided*. When every box carries the note, you stamp it *succeeded* with one atomic action. From that instant the whole change has happened. Then you replace each note with the new value.
+Think of a whiteboard with numbered boxes. To change several boxes together:
 
-Anyone who finds a note on a box they need does not wait. They read the note and finish operation #7 themselves (write the missing notes, stamp it, clean up), then carry on. The lowest-box-first rule stops two operations from each holding a box the other needs and helping each other for ever.
+1. **Write a note:** "operation 7: A from 5 to 4, B from 3 to 4. Status: *undecided*."
+2. **Put it on every box you need**, lowest box number first.
+3. **Decide.** When every box carries the note, change its status to *succeeded* with one atomic action. From that instant the whole change has happened.
+4. **Clean up.** Replace each note with the new value.
 
-There is one subtlety. A helper may decide to put a note on box B because it saw B hold the old value, then be slow. By the time it acts, operation #7 may be finished and B may have been changed. The helper must not stick an old note on. So the first thing written is only a *small* tentative note (`Install`) that says "put the real note here **if the operation is still undecided**". Whoever finds the small note checks the stamp and turns it into the real note, or takes it away.
+**Nobody waits.** Whoever finds a note on a box they need reads it and finishes operation 7 themselves. Then they carry on with their own work.
+
+**Why lowest number first?** Otherwise two operations could each hold a box the other needs, and help each other forever.
+
+**One subtlety: the slow helper.** A helper sees that box B holds the old value and decides to put the note there. Then it stalls. Meanwhile operation 7 is finished, and B may have been changed again, even back to the same old value. If the helper now puts up the note, a finished operation comes back to life.
+
+So the helper first puts up only a small, tentative note (`Install`): "put the real note here **if the operation is still undecided**". Whoever finds the small note checks the status. Then they turn it into the real note or take it away.
 
 ## 4. Code structure
 
@@ -30,11 +52,20 @@ There is one subtlety. A helper may decide to put a note on box B because it saw
 
 From `handbook.common` it uses `Hook`, `StallTest.Gate`, `Workers` and `Config`; the tests add `LinChecker` and `History`.
 
-Cells are separate objects, each with its own `AtomicReference`; unlike the per-thread arrays of example 8 they are not padded, because the program decides which cells exist and a padded cell would double its size for no taught benefit. Two cells allocated next to each other can share a cache line, so a heavily contended pair of cells may be slower than the algorithm suggests.
+Cells are not padded: the program decides which cells exist, and padding would make each one much bigger for little benefit here. Two cells allocated next to each other can share a [cache line](glossary.md#cache-line-and-false-sharing). So a heavily used pair may be slower than the algorithm suggests.
 
 ## 5. Code walkthrough
 
-**compareAndSet** validates, sorts, then runs the same `help` any helper runs. Validation happens before any cell is touched: `null` list or element is a `NullPointerException`; more than `MAX_CELLS` (256) entries, or the same cell twice (even with identical values), is an `IllegalArgumentException`; an empty list returns `true` and touches nothing. The cells are sorted by `Cell.id()`, so equal cells sit next to each other and the duplicate check is one pass.
+**compareAndSet** validates, sorts, and then runs the same `help` that any helper runs. It checks the arguments before it touches any cell:
+
+| Argument | Result |
+|---|---|
+| a `null` list or element | `NullPointerException` |
+| more than `MAX_CELLS` (256) entries | `IllegalArgumentException` |
+| the same cell twice, even with identical values | `IllegalArgumentException` |
+| an empty list | returns `true`, touches nothing |
+
+The entries are sorted by `Cell.id()`. So duplicates sit next to each other, and one pass finds them.
 
 **help** (verbatim) decides the operation and cleans up. Any number of threads may run it for the same descriptor:
 
@@ -168,7 +199,7 @@ Cells are separate objects, each with its own `AtomicReference`; unlike the per-
 | `compareAndSet`, empty list | wait-free (no shared access) | none needed; any instant of the call |
 | `read` | lock-free | the read of the slot that returned a plain value |
 
-A cell that holds a descriptor or an `Install` still *logically* holds its expected value while the operation is undecided, and its new value once the operation succeeded. That is what lets `read` and a failed call pick a consistent instant.
+What is the value of a cell that holds a descriptor or an `Install`? *Logically* it is still the expected value while the operation is undecided, and the new value once the operation has succeeded. That is what lets `read` and a failed call pick a consistent instant.
 
 ## 6. Picture it
 
@@ -192,21 +223,30 @@ T1: resumes, finds the status decided, returns true
 
 ## 7. Why it is correct
 
-**Atomicity.** The status leaves `UNDECIDED` once. It becomes `SUCCEEDED` only after the helper saw its own descriptor in every cell, and a descriptor leaves a cell only after the status is decided. So at the instant of the status CAS every cell held its expected value (logically) and from then on its new one: one atomic step.
+**All or nothing.** The status leaves `UNDECIDED` only once. It becomes `SUCCEEDED` only after a helper saw the descriptor in every cell, and a descriptor leaves a cell only after the status is decided. So at the instant of the status CAS every cell logically held its expected value, and from then on its new one. That is one atomic step.
 
-**Failure.** A plain value that is not the expected reference means that at that read the call could not have succeeded; the status goes to `FAILED` and every cell goes back to its expected value.
+**Failure.** A cell holds a plain value that is not the expected reference. So at that read the call could not have succeeded. The status goes to `FAILED`, and every cell goes back to its expected value.
 
-**The conditional install.** The placement CAS puts a fresh `Install` in the cell, then `complete` reads the status. If the operation is already decided, the `Install` is replaced by the expected value, so a finished operation never returns. Each attempt makes a new object, so a stale helper's old `Install` can never match a newer one. Without this step, a helper that read "B holds b0" long ago could place the descriptor of a finished operation after B had been changed back to the same `b0` reference, and the cleanup would write the finished operation's value over newer data. Scenario 2 of the demo shows it.
+**Why the conditional install is needed.** Suppose a helper read "B holds b0" long ago. Meanwhile the operation finished, and B was changed back to the same `b0` reference. If the helper placed the descriptor now, the cleanup would write the finished operation's value over newer data. Scenario 2 of the demo shows it. The conditional install prevents this:
 
-**Helping terminates.** Entries are installed in increasing cell id. When an operation meets another one's descriptor in cell *k*, that operation already holds every shared cell below *k* (it also went in id order) or is already decided and only cleans up. So the chain of helping moves to cells with higher ids, or stops. Without the fixed order two operations listing the same two cells in opposite orders help each other for ever; in this code that shows up as a `StackOverflowError` (scenario 3). Under a runtime that tolerated unbounded recursion it would be a livelock.
+- The first CAS puts only a fresh `Install` in the cell. Then `complete` reads the status.
+- If the operation is already decided, the `Install` is replaced by the expected value. So an operation that succeeded never comes back.
+- Each attempt makes a new `Install`. So a slow helper's old one can never match a newer one.
 
-**Why not wait-free.** A thread can lose its CAS or have to help again each time a new rival appears. Each such event means another operation moved forward, so the system always progresses, but one thread can in principle be delayed for a long time.
+**Why helping ends.** Entries are installed in increasing cell id. Suppose an operation meets another one's descriptor in cell *k*. That other operation already holds every shared cell below *k*, because it went in the same order; or it is already decided and only cleans up. So a chain of helping moves to cells with higher ids, or stops. Without the fixed order, two operations that list the same two cells in opposite orders help each other forever. In this code that shows up as a `StackOverflowError` (scenario 3).
 
-**The ABA-like risk.** Comparison is by identity, as for `AtomicReference`. If a cell returns to a reference it held before, a caller who read that reference earlier cannot tell, and its call can succeed: exactly as with one CAS, and the guarantee is the one CAS gives (at the linearization point every cell held the expected reference). What the design adds is that *stale helpers* cannot exploit it to corrupt a finished operation, because of the conditional install and the status checks. To avoid the caller-level risk, store a fresh object for every write, as the demo does with `Units`.
+**Why it is not wait-free.** A thread can lose its CAS, or have to help again, each time a new rival appears. Each such event means that another operation moved forward. So the system always progresses, but one thread can be delayed for a long time.
 
-**No descriptors left behind, once everyone has finished.** A call returns after one pass that swaps its descriptor out of every cell, but that does not mean no cell holds an internal object at that instant: a stale helper may still have an `Install` of the finished operation in a cell (it undoes it itself, and any `read` or rival that meets it completes it earlier), and a concurrent completer can put the descriptor back after the owner's pass, to be swapped out again by whoever runs `help` next. So the cells are plain once every helper has finished. The tests assert that no cell holds an internal object after each scenario and after every stress run (all threads joined), and `staleHelperUndoesItsInstallAfterTheOwnerHasReturned` covers the stale-helper path.
+**What remains of ABA.** Comparison is by identity, as in `AtomicReference`. If a cell returns to a reference it held before, a caller who read that reference earlier cannot tell, and its call can succeed. That is the same as with a single CAS, and the guarantee is the same too: at the linearization point every cell held the expected reference. What the design adds is that *slow helpers* cannot use this to corrupt a finished operation. To avoid the risk for callers, store a fresh object for every write, as the demo does with `Units`.
 
-**Test limits.** Stall tests prove that other threads finish while one is frozen at a hook point; they cannot show lock-freedom in general. The tests also cannot detect a missing release/acquire edge on the status or the slot: on x86 plain loads and stores are already ordered the way the algorithm needs, so a mutant that weakened those accesses would pass here.
+**When are all descriptors gone?** Once every helper has finished, not necessarily when the call returns. After the owner's cleanup pass:
+
+- A slow helper may still have an `Install` of the finished operation in a cell. It removes it itself, or any `read` or rival that meets it does so earlier.
+- If the operation failed, a concurrent helper can put its descriptor back after the owner's pass. Whoever runs `help` next swaps it for the expected value again, so no value changes.
+
+The tests check that no cell holds an internal object after each scenario and after every stress run, with all threads joined. `staleHelperUndoesItsInstallAfterTheOwnerHasReturned` covers the slow helper.
+
+**What the tests cannot show.** Stall tests show that other threads finish while one is frozen at a pause point. They cannot show lock-freedom in general. The tests also cannot detect a missing release/acquire edge on the status or the slot. On x86, plain loads and stores are already ordered the way the algorithm needs, so a mutant that weakened those accesses would pass here.
 
 ## 8. Run it
 
@@ -239,7 +279,12 @@ handbook.seed=-8007541471933335316 (replay with -Dhandbook.seed=-800754147193333
 OK
 ```
 
-What to notice: in scenario 1 the rival's `read` returned `a1` while the victim was still frozen with its descriptor in A, and the victim's call still returned `true`. In scenario 2 the broken variant ends with `B=b1`: the rival's write back to `b0` was lost; the correct one ends with `B=b0`. In scenario 3 the unsorted variant dies with `StackOverflowError`; the sorted one returns `false` cleanly (the first call won). In scenario 4 the total never changes, and the audits (a multi-word CAS that "changes" every cell to the value it already holds) only succeed when all six cells held those values at one instant.
+What to notice:
+
+- **Scenario 1.** The rival's `read` returned `a1` while the victim was still frozen with its descriptor in A. The victim's call still returned `true`.
+- **Scenario 2.** The broken variant ends with `B=b1`: the rival's write back to `b0` was lost. The correct one ends with `B=b0`.
+- **Scenario 3.** The unsorted variant dies with `StackOverflowError`. The sorted one returns `false` cleanly, because the first call won.
+- **Scenario 4.** The total never changes. An audit is a multi-word CAS that "changes" every cell to the value it already holds. So it succeeds only when all six cells held those values at one instant.
 
 ## 9. Common mistakes
 
@@ -254,7 +299,11 @@ What to notice: in scenario 1 the rival's `read` returned `a1` while the victim 
 
 ## 10. When to use it
 
-The JDK has no multi-word CAS. For two or three fields that always change together, put them in one immutable object behind a single `AtomicReference` (copy on write): it is simpler and faster. Use multi-word CAS when the cells must stay independent objects (for example nodes of different structures) or when the operation spans too many words to copy. Locks (or `StampedLock`) are the practical choice when contention is high and the structure is small.
+The JDK has no multi-word CAS.
+
+- **Two or three fields that always change together:** put them in one immutable object behind a single `AtomicReference`. That is simpler and faster.
+- **Cells that must stay independent objects**, for example nodes of different structures, or too many words to copy: this is where multi-word CAS fits.
+- **High contention on a small structure:** locks (or `StampedLock`) are the practical choice.
 
 ## 11. Try it yourself
 

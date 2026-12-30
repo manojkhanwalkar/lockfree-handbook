@@ -1,18 +1,38 @@
 # Example 8: Contended counters
 
+> **Before you start.** Level: intro. Read first: [example 1](ex01_progress.md). Terms used: [CAS loop](glossary.md#cas-loop), [fetch-and-add](glossary.md#fetch-and-add), [contention](glossary.md#contention), [backoff](glossary.md#backoff), [cache line and false sharing](glossary.md#cache-line-and-false-sharing).
+
 ## 1. What you will learn
 
-You will count with many threads in four ways and see why the "obvious" lock-free loop is the slowest under contention. A plain compare-and-set (CAS) loop, the same loop with backoff, one fetch-and-add instruction, and a counter with one cell per thread all get the right answer; they differ in how often threads collide. **Progress guarantee:** `PlainCas` and `BackoffCas` are lock-free; `FetchAdd` and `Striped` are wait-free (where the hardware provides fetch-and-add). **AMP chapters:** 5 and 7.
+You will count with many threads in four ways: a plain compare-and-set (CAS) loop, the same loop with backoff, one fetch-and-add, and a counter with one cell per thread. All four get the right answer. They differ in how often the threads collide.
+
+**Progress guarantee:** `PlainCas` and `BackoffCas` are lock-free. `FetchAdd` and `Striped` are wait-free where the hardware provides fetch-and-add. **AMP chapters:** 5 and 7.
 
 ## 2. The problem
 
-`count++` on a shared field is three steps (read, add, write), so two threads can read the same value and one increment is lost. A lock fixes that, but a thread paused while holding it stops everyone. A CAS loop fixes both, yet under heavy contention many threads read the same value, one wins the CAS, and the others waste their work and try again, while the one cache line holding the counter bounces between cores.
+`count++` on a shared field is three steps: read, add, write. Two threads can read the same value, and one increment is lost (see the table in [example 1](ex01_progress.md)). A lock fixes that, but a thread that stalls while holding it stops everyone.
+
+A CAS loop fixes both. Under heavy load it has a problem of its own:
+
+| Step | Threads 1 to 4 |
+|---|---|
+| 1 | all four read 5 |
+| 2 | all four try CAS(5, 6): one wins, three fail |
+| 3 | the three losers read 6 |
+| 4 | all three try CAS(6, 7): one wins, two fail |
+
+Four increments took up to ten attempts. Meanwhile the one cache line that holds the counter bounces between the cores.
 
 ## 3. The idea
 
-Imagine one scoreboard in a busy room. With a CAS loop, everyone reads the score, walks to the board, and writes score + 1 only if the board still shows what they read; otherwise they walk back and read again. With backoff, losers wait a random moment before the next walk, so fewer people crowd the board. With fetch-and-add, the board has a button that adds one for you, so nobody is ever turned away. With striping, every person has a private tally sheet and the total is found by adding the sheets: nobody shares anything while counting.
+Imagine one scoreboard in a busy room.
 
-The price of striping is in reading: adding the sheets takes time, and people may add to sheets you have already read.
+- **CAS loop:** you read the score, walk to the board, and write score + 1 only if the board still shows what you read. Otherwise you walk back and read again.
+- **With backoff:** after a failure you wait a random moment before the next walk. Fewer people crowd the board.
+- **Fetch-and-add:** the board has a button that adds one. Nobody is ever turned away.
+- **Striping:** every person has a private tally sheet. The total is found by adding up the sheets. While counting, nobody shares anything.
+
+The price of striping is in reading. Adding up the sheets takes time, and people may add to sheets you have already read.
 
 ## 4. Code structure
 
@@ -54,7 +74,7 @@ From `handbook.common` it uses `Hook` and `Backoff`, and in the demo `Config`, `
   }
 ```
 
-A failed CAS is never an error: it says another increment won, so we read again. We count the failure only so the demo can show contention.
+A failed CAS is not an error. It says that another increment won, so we read again. The failure is counted only so that the demo can show the contention.
 
 **BackoffCas** has the same loop; its failure path differs (verbatim):
 
@@ -85,7 +105,12 @@ The `Backoff` object is created only after the first loss, so the uncontended pa
   }
 ```
 
-Slot `i` lives at index `(i + 1) * 16`. Sixteen `long`s are 128 bytes, so two threads' cells never share a 64-byte cache line (otherwise neighbouring cells would still fight over one line: false sharing). The `+ 1` is a leading stride of padding: without it, slot 0's cell would sit at index 0, right behind the array header and next to the object fields that every `add` reads, so it would share a cache line with them. A reviewer measured that as a 5 to 10 times slowdown for the threads using slots 0 to 3 compared with slots 1 to 4. The array length is `(slots + 1) * 16`, and the constructor rejects slot counts for which that would overflow an `int`.
+Slot `i` lives at index `(i + 1) * 16`. There are two reasons for this spacing:
+
+- **Between the slots.** Sixteen `long`s are 128 bytes, so two threads' cells never share a 64-byte cache line. Otherwise neighbouring cells would still fight over one line (false sharing).
+- **Before the first slot.** The `+ 1` leaves one unused stride at the start. Without it, slot 0 would sit right behind the array header and next to the object fields that every `add` reads, and would share a cache line with them. A reviewer measured a slowdown of 5 to 10 times for the threads using slots 0 to 3, compared with slots 1 to 4.
+
+The array length is `(slots + 1) * 16`. The constructor rejects slot counts for which that would overflow an `int`.
 
 **StripedCounter.sum** (verbatim):
 
@@ -134,11 +159,28 @@ sum() returns 0          (the counter never held 0)
 
 ## 7. Why it is correct
 
-**Linearization points.** `PlainCas` and `BackoffCas` increment at the successful CAS; `FetchAdd` at its `getAndIncrement`; `Striped` at the `getAndAdd` on the caller's cell. `sum()` of the single-cell versions is one read, so it linearizes there.
+**Where each call takes effect (linearization points).**
 
-**`Striped.sum()`.** If no increment overlaps it, the result is exact. If increments of +1 overlap it, each cell only grows, so the result is at least the total when the call began and at most the total when it ended. The total goes up one unit at a time, so it equalled the result at some instant in between: with +1 increments it is still linearizable, and the tests check this with `LinChecker`. With mixed deltas (for example `add(0, +1)` then `add(1, -1)`, which takes the total 1 to 2 to 1) it is not: `Demo` scenario 2 and `StripedCounterTest` show a sum of 0 although the total was never 0. Compare example 4, whose snapshot is atomic.
+| Call | Linearization point |
+|---|---|
+| `PlainCas`, `BackoffCas` increment | the successful CAS |
+| `FetchAdd` increment | its `getAndIncrement` |
+| `Striped` increment | the `getAndAdd` on the caller's cell |
+| `sum()` of the three single-cell versions | its one read |
+| `Striped.sum()` | see below |
 
-**Progress.** A CAS in `PlainCas` or `BackoffCas` fails only because another increment succeeded, so some thread always finishes (lock-free), but one thread may lose forever. `FetchAdd` and `Striped` take at most one step per call whatever others do (wait-free); a test counts hook calls and shows one pass per increment through the point before the atomic operation (it cannot see a retry loop placed after that point, so the one-step bound comes from the code simply having no loop), and stall tests freeze one thread, then three of four, and show the rest still finish.
+**When is `Striped.sum()` exact?**
+
+- **No increment overlaps it:** exact.
+- **Only +1 increments overlap it:** still linearizable. Each cell only grows, so the result is at least the total when the call began and at most the total when it ended. The total goes up one unit at a time, so it equalled the result at some instant in between. The tests check this with `LinChecker`.
+- **Mixed amounts overlap it:** not linearizable. For example, `add(0, +1)` then `add(1, -1)` takes the total from 1 to 2 and back to 1. Scenario 2 of the demo and `StripedCounterTest` show a sum of 0, although the total was never 0. Example 4 builds a snapshot that is atomic.
+
+**Progress.**
+
+- `PlainCas` and `BackoffCas` are lock-free. A CAS fails only because another increment succeeded, so some thread always finishes. One thread may lose forever.
+- `FetchAdd` and `Striped` are wait-free where the hardware provides fetch-and-add: one atomic step per call, whatever others do.
+
+**What the tests show.** Stall tests freeze one thread, then three of four, and show that the rest still finish. Another test counts pause-point calls and sees one pass per increment. It cannot see a retry loop placed after that point. So the one-step bound comes from the code, which simply has no loop.
 
 ## 8. Run it
 
@@ -174,7 +216,11 @@ handbook.seed=-8200304139850063858 (replay with -Dhandbook.seed=-820030413985006
 OK
 ```
 
-What to notice: with one thread nobody fails. As threads are added, `PlainCas` fails more and more CASes per success (0.585 at 4 threads, 1.772 at 8 in this run) while `BackoffCas` rarely fails, and `FetchAdd` and `Striped` never retry. Throughput figures come from one machine in one run and are indicative only: the numbers move a lot between runs, so do not conclude from them that one version always wins. The final lines show the torn `sum()`.
+What to notice:
+
+- **Failures grow with the threads.** With one thread nobody fails. `PlainCas` fails 0.585 CASes per success at 4 threads and 1.772 at 8 in this run. `BackoffCas` rarely fails. `FetchAdd` and `Striped` never retry.
+- **Do not read too much into the throughput.** The figures come from one run on one machine and move a lot between runs. They do not show that one version always wins.
+- **The last lines show the torn `sum()`.**
 
 ## 9. Common mistakes
 
@@ -187,7 +233,7 @@ What to notice: with one thread nobody fails. As threads are added, `PlainCas` f
 
 ## 10. When to use it
 
-The nearest JDK class is `java.util.concurrent.atomic.LongAdder`, which stripes cells dynamically and is the right choice in real code; use `AtomicLong` when you need one exact value on every read (a sequence number, for example). Its `sum()` has the same weak snapshot behaviour as here.
+Use `java.util.concurrent.atomic.LongAdder` when many threads add and few read. It stripes its cells dynamically, and its `sum()` has the same weak snapshot behaviour as here. Use `AtomicLong` when every read needs one exact value, for example for a sequence number.
 
 ## 11. Try it yourself
 

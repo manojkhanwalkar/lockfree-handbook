@@ -1,16 +1,33 @@
 # Example 1: Progress guarantees side by side
 
+> **Before you start.** Level: intro. Read first: nothing, start here. You need Java threads and what `volatile` does. Terms used: [CAS](glossary.md#cas), [fetch-and-add](glossary.md#fetch-and-add), [progress guarantee](glossary.md#progress-guarantee), [linearization point](glossary.md#linearization-point).
+
 ## 1. What you will learn
 
-You will see the four progress guarantees (blocking, obstruction-free, lock-free, wait-free) as running code, by building the same counter three ways and freezing one thread inside each. **Progress guarantees:** all four compared. **AMP chapter:** 3.
+You will build the same counter three ways and freeze one thread inside each. That shows three of the four progress guarantees as running code: blocking, lock-free and wait-free. A fourth class, a consistent read of two fields, shows the remaining one: obstruction-free.
+
+**Progress guarantees:** all four compared. **AMP chapter:** 3 (AMP is the textbook the [README](../README.md) names).
 
 ## 2. The problem
 
-Two threads that both read a counter, add one and write it back can lose an update, so a shared counter needs some protection. The easy fix is a lock, but a lock has a hidden cost: if the thread holding it is paused (preempted, stuck in a garbage-collection pause, or waiting on a page fault), every other thread that needs the lock waits too. "How fast is it?" does not tell you this. The question that does is "what happens to everyone else when one thread stalls at the worst moment?"
+Two threads add one to a shared counter with plain reads and writes:
+
+| Step | Thread 1 | Thread 2 | Counter |
+|---|---|---|---|
+| 1 | reads 5 | | 5 |
+| 2 | | reads 5 | 5 |
+| 3 | writes 6 | | 6 |
+| 4 | | writes 6 | 6 |
+
+Two increments, but the counter went up by one. One update is lost.
+
+The easy fix is a lock. But a lock has a hidden cost. The thread that holds it may stall: the system takes its CPU away, or it waits for a page of memory. Then every other thread that needs the lock waits too.
+
+"How fast is it?" does not reveal this. The useful question is: **what happens to everyone else when one thread stalls at the worst moment?**
 
 ## 3. The idea
 
-A progress guarantee answers that question.
+A **progress guarantee** answers that question.
 
 | Guarantee | Who is certain to finish when threads stall | Here |
 |---|---|---|
@@ -19,7 +36,12 @@ A progress guarantee answers that question.
 | Lock-free | Some thread, always (one may retry forever) | `CasCounter` |
 | Wait-free | Every thread, in a bounded number of its own steps | `FetchAddCounter` |
 
-Think of a single shared pen at a signing desk. With a **lock**, whoever holds the pen blocks the queue if they wander off. With a **CAS** (compare-and-set), everyone writes a draft privately and only the final "stamp if the page is unchanged" is shared: a stamp that fails means someone else's succeeded, so the line always moves. With **fetch-and-add**, the desk hands out numbered tickets: one step, no retry. With the **double-collect read**, you copy two notes twice and trust the copies only if nothing changed between: a busy writer can keep you copying, but when it pauses you finish.
+Think of a signing desk with one shared page.
+
+- **Lock:** there is a single pen. Whoever holds it blocks the queue if they wander off.
+- **CAS** (compare-and-set): everyone writes a draft in private. The only shared action is "stamp my draft if the page has not changed". If your stamp fails, someone else's succeeded, so the queue always moves.
+- **Fetch-and-add:** the desk hands out numbered tickets. One step, no retry.
+- **Double collect:** you want to copy two notes that belong together. You copy both, then copy both again, and trust the result only if nothing changed in between. A busy writer can keep you copying. When the writer pauses, you finish.
 
 ## 4. Code structure
 
@@ -89,7 +111,7 @@ public long increment() {
 }
 ```
 
-**Pair read** (`StablePair.read`): collect both fields, collect again, compare versions. A write bumps the version of its field, so even rewriting the same value is noticed.
+**Pair read** (`StablePair.read`): collect both fields, collect again, compare versions. Every write raises the version of its field, so even writing the same value again is noticed.
 
 ```java
 public Pair read() {
@@ -119,7 +141,7 @@ public Pair read() {
 }
 ```
 
-A failed CAS is never an error: it says another increment succeeded, so we read again. Retrying costs nothing but time, and no increment is lost.
+In `CasCounter`, a failed CAS is not an error. It says that another increment succeeded, so we read again. Retrying costs time, but no increment is lost.
 
 ## 6. Picture it
 
@@ -136,7 +158,7 @@ flowchart LR
   end
 ```
 
-Two threads on the CAS counter (a CAS fails and retries):
+Two threads on the CAS counter. One CAS fails and is retried. `LP` marks the linearization point, the instant at which a call takes effect:
 
 ```
 Thread 1                        Thread 2                       value
@@ -160,15 +182,25 @@ collects match -> return (1, 1)
 
 ## 7. Why it is correct
 
-**Linearization points.** `LockCounter`: the update inside the critical section. `CasCounter`: the successful CAS. `FetchAddCounter`: the fetch-and-add. `StablePair.read`: any instant after the earlier collect read the second field and before the later collect read the first field; if the versions match, both fields held exactly the values returned at that instant. Versions only grow, so a version seen twice means the field did not change in between (no ABA).
+**Where each call takes effect (linearization points).**
 
-**Progress.**
-- *Blocking:* a thread that stalls with the lock stops everyone. The stall test freezes one at `lock.held` and the others time out.
-- *Lock-free:* a CAS fails only because another increment succeeded. The stall test freezes threads at `cas.beforeCas`; they hold nothing, so the others finish, even when all but one thread is frozen.
-- *Wait-free:* the body has no loop, which you can read in the source; that is why the step bound is 1. The test counts pause-point passes and requires exactly one per call under contention, but it could not see a loop placed after the pause point. This is "wait-free where the hardware provides fetch-and-add": on x86 it is one `lock xadd`.
-- *Obstruction-free:* if the writer changes the pair between every two collects, the reader retries forever (the test makes it retry 500 times and then lets it finish). When the writer pauses, the read returns.
+| Method | Linearization point |
+|---|---|
+| `LockCounter.increment` | the update inside the critical section |
+| `CasCounter.increment` | the successful CAS |
+| `FetchAddCounter.increment` | the fetch-and-add |
+| `StablePair.read` | any instant after the earlier collect read the second field and before the later collect read the first field |
 
-A stall test can refute a progress claim but never prove one; it also cannot tell lock-free from wait-free, which is why the step-count test exists.
+Why the last one is right: if the versions match, both fields held exactly the returned values at that instant. Versions only grow, so seeing one twice means the field did not change in between. There is no [ABA](glossary.md#aba) problem.
+
+**Who finishes (progress).**
+
+- *Blocking:* a thread that stalls with the lock stops everyone. The stall test freezes one at `lock.held`, and the others time out.
+- *Lock-free:* a CAS fails only because another increment succeeded. The stall test freezes threads at `cas.beforeCas`. They hold nothing, so the others finish, even when all but one thread is frozen.
+- *Wait-free:* the body has no loop, so each call takes one atomic step. Precisely, it is wait-free where the hardware provides fetch-and-add; on x86 it is one `lock xadd`.
+- *Obstruction-free:* if the writer changes the pair between every two collects, the reader retries forever. The test makes it retry 500 times and then lets it finish. When the writer pauses, the read returns.
+
+**What the tests cannot show.** A stall test can refute a progress claim but never prove one, and it cannot tell lock-free from wait-free. So a second test counts pause-point passes and requires exactly one per call under contention. Even that test could not see a loop placed after the pause point. For that you read the source.
 
 ## 8. Run it
 
@@ -200,7 +232,7 @@ OK
 ```
 
 What to notice:
-- The lock version really stops: the three other threads cannot finish, so the demo gives up after 0.5 seconds, releases the frozen thread, and the count is then exact. The harness also prints the stuck threads' stacks (parked in `ReentrantLock.lock`) to stderr, 48 lines that are not shown here.
+- The lock version really stops. The three other threads cannot finish, so the demo gives up after 0.5 seconds and releases the frozen thread. After that the count is exact. The harness also prints the stuck threads' stacks (parked in `ReentrantLock.lock`) to stderr, 48 lines that are not shown here.
 - The CAS and fetch-and-add versions finish with a thread frozen inside them.
 - The retry count in the contended run is how often a CAS lost a race. Nothing was lost: the count is exactly 800000.
 - The pair read retries 1000 times while the writer keeps writing, then returns the last pair once it stops.

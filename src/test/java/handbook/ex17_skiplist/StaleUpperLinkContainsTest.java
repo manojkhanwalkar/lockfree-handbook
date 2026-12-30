@@ -12,7 +12,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
-/** contains must not descend from a removed node that a late upper-level link made reachable. */
+/**
+ * A search must not go down a level from a removed node. An adder that is late with an upper link
+ * can make such a node reachable again until its cleanup {@code find} runs; its lower pointers are
+ * frozen, so every element added since the removal is invisible from it.
+ */
 @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class StaleUpperLinkContainsTest {
   private static final class Trap {
@@ -22,6 +26,7 @@ class StaleUpperLinkContainsTest {
     volatile Thread adder;
   }
 
+  /** A key whose next comparison by the adder can be paused: that is inside its cleanup find. */
   private record Key(int key, Trap trap) implements Comparable<Key> {
     @Override
     public int compareTo(Key other) {

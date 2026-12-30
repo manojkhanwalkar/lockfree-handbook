@@ -154,9 +154,9 @@ public final class MichaelScottQueue<T> {
         continue;
       }
 
-      // Step 3: read the value before the CAS. After the CAS another dequeuer may already
-      // dequeue past next, and the value could be cleared; before it, next is still the
-      // first real node, so the value is valid if our CAS wins.
+      // Step 3: read the value before the CAS, as the original algorithm does: where nodes are
+      // reused, next may carry another item right after the CAS. Here only the thread that wins
+      // the CAS clears next.value, so the order is a safe habit and not a necessity.
       T value = next.value;
 
       // A stall test freezes the thread here, between reading and swinging head.

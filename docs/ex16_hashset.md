@@ -189,5 +189,5 @@ The closest JDK class is `ConcurrentHashMap`, which resizes cooperatively with p
 ## 11. Try it yourself
 
 1. Change `itemKey` to `Integer.reverse(hash)`. Which tests fail, and why can an item then collide with a sentinel?
-2. Run the demo's scenario 2 with the gate at `bucket.beforeLink` instead. Which threads can still finish? Which cannot?
+2. Run the demo's scenario 2 with the gate at `bucket.beforeLink` instead. Let the gate do nothing until the setup is finished (otherwise the main thread freezes itself in the first `add`), and let the victim add the first odd item. Which threads can still finish? Which cannot?
 3. Make `contains` call `sentinelFor` instead of `nearestSentinel`. What does `containsAndRemoveDoNotCreateSentinels` show, and what does `contains` lose?

@@ -214,10 +214,11 @@ public final class LockFreeListSet<T extends Comparable<? super T>> {
    * keep linking new nodes ahead of it, so it is then only guaranteed to finish if they stop.
    * Linearization point: for true, the read of the mark of the first node not smaller than {@code
    * item}, which found it clear. For false, a point inside the call at which no equal live element
-   * existed: the moment the matching node was marked (or the start of the call, if that was
-   * earlier), which is before the mark read; or, with no matching node, the read that showed the
-   * next larger node or the end. The mark read itself is not the point for false: a remover and an
-   * adder may replace the node with an equal new one before that read.
+   * existed. If the walk ended on an equal node: the moment that node was marked. Otherwise: the
+   * read of the pointer that led to the next larger node or the end, or, if the node holding that
+   * pointer was already marked, the moment it was marked. If the marking came before the call: the
+   * start of the call. The last read is not always the point for false: an equal new node can have
+   * been added before it.
    *
    * @param item the element, not null
    * @return true if present and not marked deleted

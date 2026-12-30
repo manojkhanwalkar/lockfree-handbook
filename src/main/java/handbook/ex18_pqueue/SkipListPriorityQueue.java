@@ -29,10 +29,11 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p><b>Correctness is weaker than a linearizable queue.</b> It is quiescently consistent: when no
  * call is running, the queue holds exactly the values added and not removed, and removing from then
  * on returns them in order. While calls overlap, a walker that has passed a position can miss a
- * smaller entry inserted behind it, so {@code removeMin} can return a larger priority than one that
- * was present for the whole call, and can even return {@code null} although an entry was queued at
- * every instant of the call. Example 18's demo reproduces such a history. See {@code
- * docs/ex18_pqueue.md}.
+ * smaller entry inserted behind it. So {@code removeMin} can return a larger priority than an entry
+ * added during the call, even when that add finished before the returned entry was added, and can
+ * even return {@code null} although some entry was queued at every instant of the call. An entry
+ * that stays queued for the whole call is never missed. Example 18's demo reproduces such a
+ * history. See {@code docs/ex18_pqueue.md}.
  *
  * <p>Pause points for stall tests: {@code pq.duringWalk} (a walker holds an entry it is about to
  * try to claim) and {@code pq.afterClaim} (an entry is claimed but still linked); the skip list's

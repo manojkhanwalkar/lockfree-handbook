@@ -73,7 +73,7 @@ if (head.compareAndSet(first, next)) {
 }
 ```
 
-`head` must never pass `tail`, which is why a lagging `tail` is advanced first. The value is read *before* the CAS because after it another thread may already have made `next` its dummy.
+`head` must never pass `tail`, which is why a lagging `tail` is advanced first. The value is read *before* the CAS, as in the original algorithm, where a node could be reused as soon as it was dequeued. Here only the winner of the CAS ever clears the value, so the order is a safe habit and not a necessity.
 
 ## 6. Picture it
 
@@ -130,7 +130,7 @@ Notice that the helper finishes while the victim is still frozen, `tail` is repa
 - **Not re-checking after reading.** Without the `tail` and `head` re-checks, the three reads can come from different moments and the decision (empty? lagging?) is wrong.
 - **Not helping.** If dequeue returns "empty" while `tail` lags, it loses an item that is already linked; if enqueue spins waiting for the slow thread, it is no longer lock-free.
 - **Retrying the `tail` CAS after linking.** The item is already in; looping could spin on a helped queue for nothing.
-- **Reading the value after the head CAS.** The value may be cleared by then.
+- **Reading the value after the head CAS in a queue that reuses nodes.** The node may already carry another item. This queue does not reuse nodes, so here the late read would do no harm.
 - **Leaving the value in the new dummy.** The dummy then keeps a removed item alive, a memory leak. Clear it, and only from the thread that won the CAS.
 
 ## 10. When to use it

@@ -254,8 +254,9 @@ public final class LockFreeSkipList<T extends Comparable<? super T>> {
    * <p>Progress: lock-free. Marking an upper level retries only when its {@code next} changed (an
    * adder linked behind it: that thread progressed); the bottom mark CAS retries only for the same
    * reason; {@code find} is lock-free. Linearization point: the successful bottom-level marking CAS
-   * (returns true); for false, either the read in {@code find} that saw no equal live element, or,
-   * when another remover won the bottom mark first, that remover's marking CAS.
+   * (returns true). For false: when another remover won the bottom mark, that remover's marking
+   * CAS; otherwise the read in {@code find} that saw no equal live element, or, if the node it read
+   * from had been removed meanwhile, the moment that node was marked.
    *
    * @param item the element, not null
    * @return true if this call removed it, false if no equal element was present
@@ -266,7 +267,8 @@ public final class LockFreeSkipList<T extends Comparable<? super T>> {
     Node<T>[] preds = newWindow();
     Node<T>[] succs = newWindow();
     if (!find(item, preds, succs)) {
-      // LINEARIZATION POINT (false): no equal live node at the bottom when find read it.
+      // LINEARIZATION POINT (false): the read in find that saw no equal live node at the bottom,
+      // or the marking of the node it read from, if that node was removed meanwhile.
       return false;
     }
     Node<T> victim = succs[0];
@@ -310,10 +312,11 @@ public final class LockFreeSkipList<T extends Comparable<? super T>> {
    * waits and takes at most one step per node on its path, and the lists hold at most one node per
    * possible element. With unlimited elements, other threads could keep linking nodes ahead of it.
    * Linearization point: for true, the read of the bottom node's mark that found it clear. For
-   * false, a point inside the call at which no equal live element existed: the moment the matching
-   * node was marked (or the start of the call, if that was later), which is before the mark read,
-   * or, with no matching node, the read that showed the next larger node or the end. The mark read
-   * is not the point for false: the node can have been replaced by an equal new one before it.
+   * false, a point inside the call at which no equal live element existed. If the walk ended on an
+   * equal node: the moment that node was marked. Otherwise: the read of the pointer that led to the
+   * next larger node or the end, or, if the node holding that pointer was already marked, the
+   * moment it was marked. If the marking came before the call: the start of the call. The last read
+   * is not always the point for false: an equal new node can have been added before it.
    *
    * @param item the element, not null
    * @return true if present and not marked deleted
@@ -329,21 +332,29 @@ public final class LockFreeSkipList<T extends Comparable<? super T>> {
   }
 
   /**
-   * Descends from the top level with plain pointer reads, passing marked nodes (they still point
-   * forward) without unlinking them, and returns the first bottom-level node whose key is not
-   * smaller than {@code key}; it may be marked. Counts nodes read into {@code steps[0]} when given.
+   * Descends from the top level, only reading, and returns the first bottom-level node whose key is
+   * not smaller than {@code key}; it may be marked. Marked nodes are walked past (they still point
+   * forward) and not unlinked, but the search never goes down a level from one: a removed node's
+   * lower pointers froze when they were marked, so they miss every node added since. Counts nodes
+   * read into {@code steps[0]} when given.
    */
   private Node<T> lowerBound(T key, int[] steps) {
     Node<T> pred = head;
     Node<T> curr = null;
+    boolean[] marked = {false};
     for (int level = MAX_LEVELS - 1; level >= 0; level--) {
       curr = pred.next[level].getReference();
       while (curr != null && curr.key.compareTo(key) < 0) {
         if (steps != null) {
           steps[0]++;
         }
-        pred = curr;
-        curr = curr.next[level].getReference();
+        Node<T> succ = curr.next[level].get(marked);
+        // Go down only from a node that is not marked. A late upper link can show a removed node
+        // here until its adder's cleanup find has run (see linkUpperLevels).
+        if (!marked[0]) {
+          pred = curr;
+        }
+        curr = succ;
       }
     }
     return curr;

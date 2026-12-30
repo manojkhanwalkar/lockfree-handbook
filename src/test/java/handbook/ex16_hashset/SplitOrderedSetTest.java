@@ -555,6 +555,28 @@ class SplitOrderedSetTest {
   }
 
   @Test
+  void removerThatLostTheMarkRaceReportsFalse() throws Exception {
+    // Both removers are past find: A is frozen just before its mark, B removes the key. A's mark
+    // CAS must then fail; attemptMark would succeed again and A would report true as well.
+    var armed = new AtomicBoolean();
+    var gate = new StallTest.Gate("remove.beforeMark", 1);
+    var set = identity(armedHook(armed, gate));
+    set.add(5);
+    armed.set(true);
+    var loser = daemon(() -> set.remove(5));
+    boolean winner;
+    try {
+      assertTrue(gate.awaitFrozen(Duration.ofSeconds(5)));
+      winner = within(() -> set.remove(5));
+    } finally {
+      gate.release();
+    }
+    assertTrue(winner, "the remover that marked the node reports true");
+    assertFalse(loser.join(), "two removers of one element must not both report true");
+    assertFalse(set.contains(5));
+  }
+
+  @Test
   void twoRemoversOfTheSameKeyCannotBothSucceed() throws Exception {
     var gate = new StallTest.Gate("remove.afterMark", 1);
     var set = identity(gate);

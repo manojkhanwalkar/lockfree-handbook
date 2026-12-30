@@ -29,7 +29,7 @@ Each node has a **height** drawn at random (level `L` with probability `2^-L`), 
 
 Uses from `handbook.common`: `Hook` (pause points `skip.beforeBottomLink`, `skip.afterBottomLink`, `skip.beforeUpperLink`, `skip.beforeBottomMark`, `skip.afterBottomMark`, `skip.beforeMarkRead`), and in the demo `StallTest`, `Workers`, `Config`. Examples may not import each other, so `find` and the mark-in-the-pointer idea are copied from example 15, and the skip list sits in `common.structures` for example 18 to import (see `DEVIATIONS.md`).
 
-**For example 18 (priority queue).** `bottomLevel()` returns an `Iterator<T>` over the bottom level in increasing order. It never writes, so it cannot block anyone, and it skips marked nodes. It is weakly consistent. `remove(key)` returns true for exactly one caller per element, so `deleteMin` is: walk `bottomLevel()` and return the first key whose `remove` you win (scenario 4 of the demo does exactly this). Example 18 may not import this class: it copies it, or the class moves to `handbook.common.structures` in its own PR (see `DEVIATIONS.md`).
+**For example 18 (priority queue).** `bottomLevel()` returns an `Iterator<T>` over the bottom level in increasing order. It never writes, so it cannot block anyone, and it skips marked nodes. It is weakly consistent. `remove(key)` returns true for exactly one caller per element, so `deleteMin` is: walk `bottomLevel()` and return the first key whose `remove` you win (scenario 4 of the demo does exactly this). Example 18 imports the class from `handbook.common.structures`.
 
 ## 5. Code walkthrough
 
@@ -121,7 +121,7 @@ if (node.next[0].isMarked()) {
 }
 ```
 
-The marked check stops the build when a remover got in. A level link can still succeed just after the remover marked the node (the remover does not touch levels it never saw linked), so the cleanup `find` at the end cuts out a marked node left linked above.
+The marked check stops the build when a remover got in. A level link can still succeed just after the remover marked the node (the link CAS changes the *predecessor's* pointer, and the node's own mark is not in there), so the cleanup `find` at the end cuts out a marked node left linked above.
 
 **remove.** Mark from the top down, then win or lose the bottom mark:
 
@@ -157,7 +157,19 @@ while (true) {
 
 The upper marks only announce "do not build on this node", so `attemptMark` is fine there. The bottom mark uses `compareAndSet(succ, succ, false, true)` for the reason example 15 gave.
 
-**contains.** No CAS, no restart, no write: a descent with plain reads (`lowerBound`) that passes marked nodes, then one mark read:
+**contains.** No CAS, no restart, no write: a descent that only reads (`lowerBound`), then one mark read. The descent walks past marked nodes, but it goes down a level only from a node that is not marked:
+
+```java
+Node<T> succ = curr.next[level].get(marked);
+// Go down only from a node that is not marked. A late upper link can show a removed node
+// here until its adder's cleanup find has run (see linkUpperLevels).
+if (!marked[0]) {
+  pred = curr;
+}
+curr = succ;
+```
+
+Then, back in `contains`:
 
 ```java
 Node<T> curr = lowerBound(item, null);
@@ -219,11 +231,11 @@ resumes: level 1 pointer of 5 is marked -> stop building
 
 ## 7. Why it is correct
 
-*Linearization points:* a successful `add` at its bottom link CAS; a successful `remove` at its bottom marking CAS; an unsuccessful `add` at the `find` read that saw an equal live bottom node; an unsuccessful `remove` at the `find` read that saw none, or, when a concurrent remover won the bottom mark, at that remover's marking CAS. `contains` returning true linearizes at its read of the bottom mark (clear). `contains` returning false does **not** linearize at that read: it linearizes when the matching node was marked (or at the call's start, if later), or at the read that showed no equal key, because a remover and an adder can replace the node with an equal new one before the mark is read.
+*Linearization points:* a successful `add` at its bottom link CAS; a successful `remove` at its bottom marking CAS; an unsuccessful `add` at the `find` read that saw an equal live bottom node; an unsuccessful `remove` at the `find` read that saw none (or, if the node it read from had been removed meanwhile, when that node was marked), or, when a concurrent remover won the bottom mark, at that remover's marking CAS. `contains` returning true linearizes at its read of the bottom mark (clear). `contains` returning false does **not** linearize at that read: it linearizes when the matching node was marked. With no matching node, it linearizes at the read of the pointer that skipped the key, or when the node holding that pointer was marked, if it had been removed. (If the marking came before the call, take the call's start.) The reason is the one in example 15: the key can have been added again, elsewhere, before the last read.
 
 *Progress:* `add`, `remove` and `find` retry only when a CAS fails, and a failed CAS means another thread's CAS succeeded, so some call always finishes (lock-free). A thread frozen at any hook point blocks nobody: after the bottom link its node is already in the set; after the bottom mark the next `find` that passes unlinks it. `contains` takes at most one step per node on its path and never waits; it is wait-free only if just finitely many elements are possible, otherwise it finishes if other threads stop adding ahead of it.
 
-*Why upper levels may lie:* the descent only uses them to choose where to start at level 0. A node missing above makes a search slower, never wrong. A node still linked above after being removed is marked at that level, so `find` unlinks it and `contains` steps past it. One case needs care: a new node of an *equal* key could be linked in front of a removed old one, and `find` stops at the first live node with a key not smaller than its own, so it would never reach the dead node behind. The adder therefore cuts out an equal-key neighbour at each level before linking (`EqualKeyStuckNodeTest` builds exactly this interleaving).
+*Why upper levels may lie:* the descent only uses them to choose where to start at level 0. A node missing above makes a search slower, never wrong. A node still linked above after being removed is marked at that level, so `find` unlinks it and `contains` steps past it. `contains` must not go *down* from such a node: its lower pointers froze when it was removed, so a node added later is invisible from there, and `contains` would report a present element as absent (`StaleUpperLinkContainsTest` builds this interleaving). A node whose mark is clear at an upper level was still linked at the bottom at that moment, because the bottom is marked last, so going down from it is safe. One more case needs care: a new node of an *equal* key could be linked in front of a removed old one, and `find` stops at the first live node with a key not smaller than its own, so it would never reach the dead node behind. The adder therefore cuts out an equal-key neighbour at each level before linking (`EqualKeyStuckNodeTest` builds exactly this interleaving).
 
 *What the tests can see:* three stall tests freeze one thread (after the bottom mark, before the bottom link, after the bottom link) and require other threads to finish; each was shown to fail against a version with `synchronized` on `add` or `remove`, by a named assertion (every call made while a thread is frozen runs under `assertTimeoutPreemptively`). Deterministic tests freeze a thread at the other three points and check the exact state. They cannot show the absence of a loop, and the claim that `contains` is wait-free rests on the argument above, not on a test. At rest every test checks the example's invariants: no level has a marked node linked, and each level is a sub-sequence of the one below. Garbage collection removes ABA: an unlinked node is not reused while a thread holds it.
 
@@ -259,6 +271,7 @@ Scenario 1 prints the levels of 24 keys and the average number of nodes a search
 - **Linking upper levels without re-checking the mark.** A remover may be deleting the node; linking it above leaves a deleted node reachable.
 - **Not aiming the node's own pointer at the new successor.** After a `find` refresh the successor at that level may have changed, and the node would skip over live nodes.
 - **No cleanup `find` after a stopped build.** A level link that lands after the mark leaves a marked node linked above.
+- **Going down from a removed node in `contains`.** Its lower pointers are frozen, so the search misses everything added after the removal.
 - **`attemptMark` for the bottom mark.** Two removers of one element would both report success.
 - **Unlinking in `contains`.** It must never write, or it loses its wait-free claim.
 - **Treating upper levels as membership.** Only level 0 counts; asking an upper level "is it there?" gives wrong answers for nodes that are half-built or half-removed.

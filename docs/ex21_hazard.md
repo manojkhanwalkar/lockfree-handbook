@@ -92,9 +92,11 @@ The retired lists, hazard slots and free lists are arrays with a stride of 16 ce
       if (node == null) {
         return null;
       }
+      hook.at("stack.beforeRead");
       // Safe to read: the node is protected, so nobody rewrites its fields.
       Node below = node.next;
       long value = node.value;
+      hook.at("stack.beforePopCas");
       // LINEARIZATION POINT when it succeeds: the node is unlinked.
       if (top.compareAndSet(node, below)) {
         domain.clear(me, 0); // we are done with the node's fields
@@ -106,7 +108,7 @@ The retired lists, hazard slots and free lists are arrays with a stride of 16 ce
   }
 ```
 
-**The recycler** poisons the node (`node.value = POISON; node.next = null`) and puts it on the free list of the thread whose scan found it. Free lists are per thread, so taking a node from one needs no CAS and cannot suffer ABA. A free list holds at most `4H` nodes; extra nodes go to the garbage collector.
+**The recycler** poisons the node (`node.value = POISON; node.next = null`) and puts it on the free list of the thread whose scan found it. Free lists are per thread, so taking a node from one needs no CAS and cannot suffer ABA. A free list holds at most `4H` nodes; extra nodes go to the garbage collector. The price: a recycled node belongs to the thread that popped it, so a thread that only pushes never gets one back and allocates every time.
 
 **Why `peek` exists.** `pop` ends in a CAS, and the CAS fails if the top is no longer the node the victim read, so in many schedules even a broken `protect` does not let a wrong value escape from `pop`. That protection is accidental, not a guarantee: if the recycled node is back on top, the CAS succeeds (this is ABA, see example 9). The tests show both: after the rival pops four values and pushes four more, the per-thread free list puts the same node back on top, and on the broken domain the victim's `pop` returns the poison marker and the stack loses the nodes above the stale `next`; the correct domain returns 13 and loses nothing. `peek` reads through the node and has no CAS, so only the hazard slot stands between it and a recycled node in every schedule. That is why the main scripted schedule uses `peek`.
 

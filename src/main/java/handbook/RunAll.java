@@ -171,6 +171,13 @@ public final class RunAll {
    * never outlives this call: it is killed on a timeout, and also when the wait is interrupted or
    * fails. Only the child is killed: a process the child itself started is not (no demo starts
    * one). Its output is read by a thread that keeps only the last {@value #CAPTURE_BYTES} bytes.
+   *
+   * @param mainClass the fully qualified name of the class to run
+   * @param timeout the longest to wait for the child to exit, to millisecond precision
+   * @return the status (PASS for exit code 0, FAIL for any other code, TIMEOUT with code -1) and
+   *     the last part of the child's output
+   * @throws IOException if the child cannot be started or its input cannot be closed
+   * @throws InterruptedException if the caller is interrupted while waiting
    */
   static Result launchChild(String mainClass, Duration timeout)
       throws IOException, InterruptedException {

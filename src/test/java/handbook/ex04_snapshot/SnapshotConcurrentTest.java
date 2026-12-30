@@ -146,7 +146,7 @@ class SnapshotConcurrentTest {
           n,
           TIMEOUT,
           id -> {
-            Random random = new Random(seed * 31 + id);
+            Random random = Config.random(seed * 31, id);
             for (int i = 0; i < 5; i++) {
               if (random.nextBoolean()) {
                 // Unique per (thread, call), so every update is distinguishable in the history.
@@ -213,15 +213,15 @@ class SnapshotConcurrentTest {
       }
       all.addAll(mine);
     }
-    // Pairwise comparability. The set of distinct snapshots is small relative to the scans, so
-    // dedupe first to keep the quadratic check cheap.
-    List<List<Integer>> distinct = new ArrayList<>(new java.util.LinkedHashSet<>(all));
-    for (int i = 0; i < distinct.size(); i++) {
-      for (int j = i + 1; j < distinct.size(); j++) {
-        List<Integer> a = distinct.get(i);
-        List<Integer> b = distinct.get(j);
-        assertTrue(atLeast(a, b) || atLeast(b, a), "incomparable snapshots " + a + " and " + b);
-      }
+    // Sorted by the sum of their components, comparable snapshots form one chain, so checking each
+    // neighbour is as strict as checking every pair. (Two different ones with equal sums are never
+    // comparable, and their neighbour check fails.)
+    List<List<Integer>> chain = new ArrayList<>(new java.util.LinkedHashSet<>(all));
+    chain.sort(java.util.Comparator.comparingInt(v -> v.stream().mapToInt(x -> x).sum()));
+    for (int i = 1; i < chain.size(); i++) {
+      List<Integer> older = chain.get(i - 1);
+      List<Integer> newer = chain.get(i);
+      assertTrue(atLeast(newer, older), "incomparable snapshots " + older + " and " + newer);
     }
     for (int m : maxCollects) {
       assertTrue(m <= writers + 2, "scan took " + m + " collects, bound is " + (writers + 2));

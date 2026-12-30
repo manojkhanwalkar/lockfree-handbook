@@ -10,6 +10,11 @@ import handbook.common.Hook;
  * operation's new value over newer data.
  */
 final class UnconditionalMultiCas extends MultiCas {
+  /**
+   * Creates the broken variant.
+   *
+   * @param hook the pause points
+   */
   UnconditionalMultiCas(Hook hook) {
     super(hook);
   }

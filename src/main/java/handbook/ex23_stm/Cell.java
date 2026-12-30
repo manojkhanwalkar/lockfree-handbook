@@ -5,13 +5,24 @@ package handbook.ex23_stm;
  * on purpose: a transaction mutates its private copy, and the copy function makes one.
  */
 final class Cell {
+  /** The number; a transaction changes only its private copy. */
   long value;
 
+  /**
+   * Creates a cell.
+   *
+   * @param value the starting number
+   */
   Cell(long value) {
     this.value = value;
   }
 
-  /** The copy function for {@link TxObject}. */
+  /**
+   * The copy function for {@link TxObject}.
+   *
+   * @param other the cell to copy
+   * @return a new cell with the same value
+   */
   static Cell copy(Cell other) {
     return new Cell(other.value);
   }

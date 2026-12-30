@@ -55,14 +55,15 @@ public final class SwapConsensus<T> implements Consensus<T> {
    * @param hook the pause points, normally {@link Hook#NONE}
    */
   public SwapConsensus(Hook hook) {
-    this.hook = hook;
+    this.hook = Objects.requireNonNull(hook, "hook");
   }
 
   /**
    * Proposes a value and returns the agreed one.
    *
-   * <p><b>Progress:</b> wait-free. One compare-and-set, one {@code getAndSet} and at most one read;
-   * no loop, no waiting for the other thread.
+   * <p><b>Progress:</b> wait-free where the hardware provides an atomic exchange. One
+   * compare-and-set, one {@code getAndSet} and at most one read; no loop, no waiting for the other
+   * thread.
    *
    * <p><b>Linearization point:</b> the {@code getAndSet}. Whichever thread's swap comes first in
    * the cell's atomic order decides; the second swap linearizes after it.

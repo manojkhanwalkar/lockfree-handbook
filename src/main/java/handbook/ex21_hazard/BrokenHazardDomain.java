@@ -14,6 +14,14 @@ import java.util.concurrent.atomic.AtomicReference;
 final class BrokenHazardDomain<N> extends HazardDomain<N> {
   private final Hook hook;
 
+  /**
+   * Creates the broken domain.
+   *
+   * @param threads how many thread ids will use it, at least 1
+   * @param slotsPerThread hazard slots per thread, at least 1
+   * @param recycler called with every node a scan finds unprotected
+   * @param hook the pause points
+   */
   BrokenHazardDomain(int threads, int slotsPerThread, Recycler<N> recycler, Hook hook) {
     super(threads, slotsPerThread, recycler, hook);
     this.hook = hook;

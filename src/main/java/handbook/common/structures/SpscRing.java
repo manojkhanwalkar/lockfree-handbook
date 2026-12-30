@@ -32,8 +32,17 @@ import java.util.concurrent.atomic.AtomicReference;
  *       volatile write, and reads the other side's index with a volatile read.
  *   <li>{@link Ordering#ACQUIRE_RELEASE}: the owner reads its own index plainly, publishes it with
  *       a release write, and reads the other side's index with an acquire read. This is the weakest
- *       ordering that is still correct, and the only place in the handbook that uses it.
+ *       ordering that still moves every item across intact, once and in order. The only place in
+ *       the handbook that uses it.
  * </ul>
+ *
+ * <p><b>What the weaker flavour gives up.</b> With {@code VOLATILE} the ring is linearizable. With
+ * {@code ACQUIRE_RELEASE} it is not quite: a side's own index write may still be on its way to the
+ * other side when that side goes on to read the other index. So {@code offer} may report full, and
+ * {@code poll} empty, although the other side's last call had already returned. In a ring of two
+ * holding one item, two offers and two polls that overlap can see the second offer refused
+ * <em>and</em> the second poll find nothing, which no order of the four calls explains. No item is
+ * lost or reordered, and a caller that simply tries again later never notices.
  *
  * <p>Misuse (two producers or two consumers) silently corrupts a ring. {@code checkOwners} mode
  * records the first producer and consumer thread and throws {@link IllegalStateException} if a
@@ -128,7 +137,8 @@ public final class SpscRing<T> {
    *
    * <p>Progress: wait-free. There is no loop and no retry; it runs the same few steps whatever the
    * consumer does. Linearization point: the write of {@code tail} when it returns {@code true};
-   * when it returns {@code false} (full), the read of {@code head} that showed no room. Why it
+   * when it returns {@code false} (full), the read of {@code head} that showed no room. With {@link
+   * Ordering#ACQUIRE_RELEASE} a {@code false} can be out of date (see the class comment). Why it
    * holds: only this thread writes {@code tail}, so no one can invalidate the room check between
    * the read and the write (the consumer can only make more room).
    *
@@ -176,8 +186,9 @@ public final class SpscRing<T> {
    *
    * <p>Progress: wait-free. There is no loop and no retry. Linearization point: the write of {@code
    * head} when it returns an item; when it returns {@code null} (empty), the read of {@code tail}
-   * that showed nothing new. Why it holds: only this thread writes {@code head}, and the producer
-   * can only add items, so an item seen once stays until we take it.
+   * that showed nothing new. With {@link Ordering#ACQUIRE_RELEASE} a {@code null} can be out of
+   * date (see the class comment). Why it holds: only this thread writes {@code head}, and the
+   * producer can only add items, so an item seen once stays until we take it.
    *
    * @return the oldest item, or {@code null} if the ring was empty
    * @throws IllegalStateException in {@code checkOwners} mode, if called from a second thread
@@ -258,9 +269,15 @@ public final class SpscRing<T> {
 
     private static void check(AtomicReference<Thread> owner, String role) {
       Thread me = Thread.currentThread();
+      Thread current = owner.get();
+      if (current == me) {
+        // Every call after the first ends here: one read. A CAS on each call would cost far more
+        // than the ring's own work, even when it fails.
+        return;
+      }
       // Try to claim the role. Only one thread can succeed; everyone else reads the winner below.
       owner.compareAndSet(null, me);
-      Thread current = owner.get();
+      current = owner.get();
       if (current != me) {
         throw new IllegalStateException(
             "SpscRing has one " + role + ", but " + me + " is not " + current);

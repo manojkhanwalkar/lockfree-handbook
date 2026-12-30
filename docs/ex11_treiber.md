@@ -59,7 +59,7 @@ while (true) {
   if (top.compareAndSet(seen, below)) {
     return seen.value;
   }
-  // CAS failed: back off and retry (same lazy Backoff as push)
+  // ... the CAS failed: back off and retry (same lazy Backoff as push)
 }
 ```
 
@@ -143,5 +143,5 @@ The nearest JDK class is `java.util.concurrent.ConcurrentLinkedDeque` (use `push
 ## 11. Try it yourself
 
 1. Remove the backoff and compare the Demo's throughput with 8 threads (indicative only).
-2. Add a `size()` method. Why can it not be both exact and lock-free without extra machinery?
+2. Add a `size()` method that reads `top` once and then walks the list. At which instant is its answer exact, and what does it cost? Why would the same walk go wrong if nodes were reused, as in example 9?
 3. Replace `Node` with a pooled, reusable node and write a test that triggers ABA.

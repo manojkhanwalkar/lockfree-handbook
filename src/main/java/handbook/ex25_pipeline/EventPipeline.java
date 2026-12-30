@@ -86,7 +86,13 @@ public final class EventPipeline {
   /** Picks the worker that handles an event; package-private so tests can override the hash. */
   @FunctionalInterface
   interface Routing {
-    /** Returns the worker for this producer's event, from 0 to {@code workers - 1}. */
+    /**
+     * Returns the worker for this producer's event, from 0 to {@code workers - 1}.
+     *
+     * @param producer the id of the submitting producer
+     * @param event the event to route
+     * @return the worker's index
+     */
     int worker(int producer, Event event);
   }
 
@@ -196,6 +202,15 @@ public final class EventPipeline {
   /**
    * As the public constructor, with a routing function for tests.
    *
+   * @param producers how many producer ids, at least 1
+   * @param workers how many worker threads, at least 1
+   * @param types how many event types, at least 1
+   * @param ringCapacity slots per ring; a positive power of two
+   * @param publishEvery accepted events between a worker's publications, at least 1
+   * @param shutdown the order in which an idle worker checks "done" and "empty"
+   * @param hook the pause points
+   * @param sink receives progress on the reporter thread; {@code null} for no reporter
+   * @param reportMillis milliseconds between reports; at least 1 when {@code sink} is given
    * @param routing picks the worker for a producer's event; {@code null} means the hash of the id
    *     ({@link #workerFor}). A test uses it to send copies of one id to different workers
    */

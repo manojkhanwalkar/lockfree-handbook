@@ -136,12 +136,20 @@ public final class Exchanger<V> {
     return theirs;
   }
 
-  /** Returns the current state stamp; for tests. */
+  /**
+   * Returns the current state stamp; for tests.
+   *
+   * @return {@link #EMPTY}, {@link #WAITING} or {@link #BUSY}
+   */
   int state() {
     return slot.getStamp();
   }
 
-  /** Returns the number of padding longs around the slot; for tests. */
+  /**
+   * Returns the number of padding longs around the slot; for tests.
+   *
+   * @return the longs before and after the slot, added together
+   */
   int padding() {
     return padBefore.length + padAfter.length;
   }

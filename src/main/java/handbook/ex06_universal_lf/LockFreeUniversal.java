@@ -63,6 +63,9 @@ public final class LockFreeUniversal<S> {
 
     final S state;
 
+    /** Why the copy can no longer be trusted, or null while it is good. */
+    VirtualMachineError broken;
+
     Local(Node<S> position, S state) {
       this.position = position;
       this.state = state;
@@ -130,10 +133,17 @@ public final class LockFreeUniversal<S> {
    * whatever its type (an {@link Error} or a sneaky checked exception included): it belongs to the
    * owner, not to the thread that replays. The caller's own throwable propagates unchanged.
    *
+   * <p>A {@link VirtualMachineError} (stack or memory exhausted) is different: it normally says
+   * something about the thread that replays, not about the operation. It always reaches the calling
+   * thread, whose copy may be incomplete from then on, so its later calls are refused. An operation
+   * that itself needs too much stack or memory does this to every thread that replays it.
+   *
    * @param op the operation on the sequential object, deterministic, not {@code null}
    * @param <R> the result type
    * @return what {@code op} returned when replayed at its log position, possibly {@code null}
    * @throws NullPointerException if {@code op} is {@code null}
+   * @throws IllegalStateException if an earlier call by this thread ended in a {@link
+   *     VirtualMachineError} while it replayed operations
    */
   public <R> R apply(Function<S, R> op) {
     Objects.requireNonNull(op, "op");
@@ -141,6 +151,9 @@ public final class LockFreeUniversal<S> {
     Node<S> mine = new Node<>(op);
     // Our private replica and how far it has replayed. No other thread touches this.
     Local<S> replica = local.get();
+    if (replica.broken != null) {
+      throw new IllegalStateException("this thread's copy is incomplete", replica.broken);
+    }
     Node<S> last = replica.position;
     while (true) {
       // Step 1: look for the successor of the last node we replayed. Other threads may have
@@ -163,13 +176,21 @@ public final class LockFreeUniversal<S> {
       // own operation cannot make us replay the node twice.
       replica.position = next;
       last = next;
-      if (next == mine) {
-        // Our node: its result is what the caller gets. A RuntimeException propagates.
-        return op.apply(replica.state);
-      }
       try {
+        if (next == mine) {
+          // Our node: its result is what the caller gets.
+          return op.apply(replica.state);
+        }
         var unused = next.op.apply(replica.state); // result belongs to the owner
+      } catch (VirtualMachineError e) {
+        // THIS thread ran out of stack or memory, perhaps halfway through the operation. Our copy
+        // may now differ from the others, so it must not be used again.
+        replica.broken = e;
+        throw e;
       } catch (Throwable e) {
+        if (next == mine) {
+          throw e;
+        }
         // The same throwable happened on the owner's replica and went to the owner (also an
         // Error or a sneaky checked exception). It must not escape into this unrelated call.
         // Replicas stay identical because the operation is deterministic: nothing to do.

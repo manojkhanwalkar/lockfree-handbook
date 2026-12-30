@@ -28,6 +28,16 @@ public final class EpochStack {
   /** Builds the reclamation domain; package-private so the tests can plug in a broken one. */
   @FunctionalInterface
   interface DomainFactory {
+    /**
+     * Builds the domain for one stack.
+     *
+     * @param threads how many thread ids will use it
+     * @param batch retires between attempts to advance the epoch
+     * @param limit the cap on each thread's retired list
+     * @param recycler takes back nodes that are safe to reuse
+     * @param hook the pause points
+     * @return a new domain
+     */
     EpochDomain<Node> create(
         int threads, int batch, int limit, EpochDomain.Recycler<Node> recycler, Hook hook);
   }
@@ -38,7 +48,10 @@ public final class EpochStack {
    * read only by a pinned thread, so the CAS and the epoch rule supply the ordering.
    */
   static final class Node {
+    /** The pushed value, or {@link EpochStack#POISON} once the node has been recycled. */
     long value;
+
+    /** The node below this one; null at the bottom of the stack and after recycling. */
     Node next;
   }
 
@@ -91,6 +104,15 @@ public final class EpochStack {
     this(threads, batch, limit, hook, EpochDomain::new);
   }
 
+  /**
+   * Creates a stack whose domain comes from {@code factory}.
+   *
+   * @param threads the number of thread ids, at least 1
+   * @param batch retires between attempts to advance the epoch, at least 1
+   * @param limit the cap on each thread's retired list, at least {@code batch}
+   * @param hook the pause points
+   * @param factory builds the domain
+   */
   EpochStack(int threads, int batch, int limit, Hook hook, DomainFactory factory) {
     this.hook = hook;
     this.domain = factory.create(threads, batch, limit, this::recycle, hook);
@@ -229,8 +251,10 @@ public final class EpochStack {
   }
 
   /**
-   * Returns how many nodes were ever allocated; reuse keeps this near the peak stack size.
-   * Wait-free: one read.
+   * Returns how many nodes were ever allocated. Reuse keeps this near the peak stack size when
+   * every thread both pushes and pops. A recycled node goes to the thread that popped it, so a
+   * thread that only pushes finds its free list empty and allocates every time. Wait-free: one
+   * read.
    *
    * @return the number of allocations so far
    */

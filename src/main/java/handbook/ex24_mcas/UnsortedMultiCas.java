@@ -8,6 +8,11 @@ import handbook.common.Hook;
  * and wants B, the second holds B and wants A, and helping one means helping the other.
  */
 final class UnsortedMultiCas extends MultiCas {
+  /**
+   * Creates the broken variant.
+   *
+   * @param hook the pause points
+   */
   UnsortedMultiCas(Hook hook) {
     super(hook);
   }

@@ -21,6 +21,12 @@ final class SrswCell<V> {
   private final Owner writer;
   private final Owner reader;
 
+  /**
+   * Creates the cell.
+   *
+   * @param initial the value a read returns before the first write
+   * @param checkOwners true to reject a second writer or reader thread
+   */
   SrswCell(V initial, boolean checkOwners) {
     this.value = initial;
     this.writer = new Owner("cell writer", checkOwners);
@@ -31,6 +37,9 @@ final class SrswCell<V> {
    * Returns the current value. Wait-free: one volatile read. Atomic: the read of the volatile field
    * is the linearization point. It holds because a volatile read returns the latest volatile write
    * in the synchronization order, so no read can return an older value than an earlier read did.
+   *
+   * @return the latest value written, or the initial one
+   * @throws IllegalStateException if ownership is checked and another thread is the reader
    */
   V read() {
     reader.check();
@@ -41,6 +50,9 @@ final class SrswCell<V> {
   /**
    * Stores a value. Wait-free: one volatile write. Atomic: the write is its own linearization
    * point, and with a single writer there is no competing write to order against.
+   *
+   * @param newValue the value to store
+   * @throws IllegalStateException if ownership is checked and another thread is the writer
    */
   void write(V newValue) {
     writer.check();

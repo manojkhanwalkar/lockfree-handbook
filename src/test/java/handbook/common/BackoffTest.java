@@ -26,4 +26,11 @@ class BackoffTest {
     assertThrows(IllegalArgumentException.class, () -> new Backoff(0, 4));
     assertThrows(IllegalArgumentException.class, () -> new Backoff(8, 4));
   }
+
+  @Test
+  void doublingLargeLimitStopsAtTheCapInsteadOfOverflowing() {
+    // Checked on the step itself: a real backoff() at this limit would spin for seconds first.
+    assertEquals(Integer.MAX_VALUE, Backoff.next((1 << 30) + 1, Integer.MAX_VALUE));
+    assertEquals(8, Backoff.next(4, 8));
+  }
 }

@@ -50,6 +50,7 @@ final class Schedule {
    * victim is still frozen. Then the rival changes B again, and the victim resumes.
    *
    * @param log receives one line per step
+   * @return what each side saw and the final values
    */
   static Helping helping(Consumer<String> log) {
     var a0 = new Tag("a0");
@@ -143,6 +144,7 @@ final class Schedule {
    *
    * @param factory the variant to run
    * @param log receives one line per step
+   * @return the victim's result and the final values
    */
   static Stale slowHelper(Factory factory, Consumer<String> log) {
     var a0 = new Tag("a0");
@@ -220,6 +222,7 @@ final class Schedule {
    *
    * @param factory the variant to run
    * @param log receives one line per step
+   * @return how both calls ended
    */
   static Crossed crossed(Factory factory, Consumer<String> log) {
     var a0 = new Tag("a0");
@@ -278,7 +281,15 @@ final class Schedule {
     return new Crossed(secondThrew, secondResult.get(), firstResult.get());
   }
 
-  /** Makes a daemon thread that records, rather than loses, anything its body throws. */
+  /**
+   * Makes a daemon thread that records, rather than loses, anything its body throws.
+   *
+   * @param name the thread's name
+   * @param body what the thread runs
+   * @param failure receives what {@code body} threw
+   * @param stackSize the requested stack size in bytes; 0 means the JVM's default
+   * @return the thread, not yet started
+   */
   static Thread daemon(
       String name, Runnable body, AtomicReference<Throwable> failure, long stackSize) {
     Thread thread =
@@ -301,7 +312,13 @@ final class Schedule {
     awaitFrozen(gate, message, WAIT);
   }
 
-  /** Waits up to {@code limit} for a thread to freeze at the gate; throws if none does. */
+  /**
+   * Waits up to {@code limit} for a thread to freeze at the gate; throws if none does.
+   *
+   * @param gate the gate to watch
+   * @param message the failure message if none does
+   * @param limit the longest to wait
+   */
   static void awaitFrozen(StallTest.Gate gate, String message, Duration limit) {
     try {
       if (!gate.awaitFrozen(limit)) {
@@ -313,12 +330,23 @@ final class Schedule {
     }
   }
 
-  /** Waits up to five seconds for {@code thread}; throws if it is still alive. */
+  /**
+   * Waits up to five seconds for {@code thread}; throws if it is still alive.
+   *
+   * @param thread the thread to wait for
+   * @param name what to call it in the failure message
+   */
   static void join(Thread thread, String name) {
     join(thread, name, WAIT);
   }
 
-  /** Waits up to {@code limit} for {@code thread}; throws if it is still alive. */
+  /**
+   * Waits up to {@code limit} for {@code thread}; throws if it is still alive.
+   *
+   * @param thread the thread to wait for
+   * @param name what to call it in the failure message
+   * @param limit the longest to wait
+   */
   static void join(Thread thread, String name, Duration limit) {
     try {
       thread.join(limit.toMillis());
@@ -331,6 +359,13 @@ final class Schedule {
     }
   }
 
+  /**
+   * Fails on the calling thread if a helper thread threw.
+   *
+   * @param failure what the helper recorded, or empty
+   * @param name what to call the helper
+   * @throws AssertionError wrapping what it threw
+   */
   static void rethrow(AtomicReference<Throwable> failure, String name) {
     Throwable t = failure.get();
     if (t != null) {

@@ -52,12 +52,13 @@ Node<T> below = seen.next;
 hook.at("pop.afterReadNext");
 if (top.compareAndSet(seen, below, stamp[0], stamp[0] + 1)) {
   T value = seen.value;
+  seen.value = null; // only the CAS winner owns seen; stale readers read value after a win
   pool.add(seen);
   return value;
 }
 ```
 
-**The schedule.** The stack is a, b, c (top first). A victim thread starts a pop, reads top `a` and next `b`, and is frozen at `pop.afterReadNext`. The main thread pops `a`, pops `b`, then pushes `x`; the pool hands back node `a`, so the top is `a` again (now holding `x`). The victim resumes. In the broken stack its CAS from `a` to `b` succeeds, so `b` is on the stack again after it was popped. In the stamped stack the stamp has moved from 3 to 6, the CAS fails, and the pop retries.
+**The schedule.** The stack is a, b, c (top first). A victim thread starts a pop, reads top `a` and next `b`, and is frozen at `pop.afterReadNext`. A rival thread pops `a`, pops `b`, then pushes `x`; the pool hands back node `a`, so the top is `a` again (now holding `x`). The victim resumes. In the broken stack its CAS from `a` to `b` succeeds, so `b` is on the stack again after it was popped. In the stamped stack the stamp has moved from 3 to 6, the CAS fails, and the pop retries.
 
 ## 6. Picture it
 

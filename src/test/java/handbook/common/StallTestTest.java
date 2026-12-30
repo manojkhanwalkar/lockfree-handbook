@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -196,5 +198,68 @@ class StallTestTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> StallTest.othersFinish(gate, 1, id -> {}, 1, id -> {}, TIMEOUT));
+  }
+
+  @Test
+  void victimThatHangsAfterItsReleaseIsReported() {
+    StallTest.Gate gate = new StallTest.Gate("v", 1);
+    CountDownLatch never = new CountDownLatch(1);
+    AssertionError e =
+        assertThrows(
+            AssertionError.class,
+            () ->
+                StallTest.othersFinish(
+                    gate,
+                    1,
+                    id -> {
+                      gate.at("v");
+                      never.await(); // the others are fine, but the thawed victim never returns
+                    },
+                    1,
+                    id -> {},
+                    Duration.ofMillis(300)));
+    never.countDown();
+    assertTrue(e.getMessage().contains("did not finish after it was released"), e.getMessage());
+  }
+
+  @Test
+  void interruptedCallerStillWaitsForTheReleasedVictim() {
+    StallTest.Gate gate = new StallTest.Gate("v", 1);
+    Thread caller = Thread.currentThread();
+    CountDownLatch never = new CountDownLatch(1);
+    assertTrue(
+        StallTest.othersFinish(
+            gate,
+            1,
+            id -> {
+              gate.at("v");
+              caller.interrupt(); // the caller is joining this thread now, or is about to
+              assertFalse(never.await(200, TimeUnit.MILLISECONDS)); // still busy for a while
+            },
+            1,
+            id -> {},
+            Duration.ofSeconds(10)));
+    assertTrue(Thread.interrupted(), "the caller's interrupt is kept");
+  }
+
+  @Test
+  void releasedVictimGetsTheLongerOfTheTwoWaits() {
+    StallTest.Gate gate = new StallTest.Gate("v", 1);
+    CountDownLatch never = new CountDownLatch(1);
+    CountDownLatch blocked = new CountDownLatch(1);
+    // The other thread blocks, so the short wait passes; the victim then needs longer than that.
+    assertFalse(
+        StallTest.othersFinish(
+            gate,
+            1,
+            id -> {
+              gate.at("v");
+              assertFalse(never.await(600, TimeUnit.MILLISECONDS));
+            },
+            1,
+            id -> blocked.await(10, TimeUnit.SECONDS),
+            Duration.ofSeconds(10),
+            Duration.ofMillis(100)));
+    blocked.countDown();
   }
 }

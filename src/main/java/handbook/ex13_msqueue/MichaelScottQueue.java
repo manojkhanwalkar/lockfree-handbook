@@ -1,6 +1,7 @@
 package handbook.ex13_msqueue;
 
 import handbook.common.Hook;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -26,6 +27,8 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>Garbage collection removes the ABA problem here: a node cannot be reused while any thread
  * still holds a reference to it, so a CAS that sees the same node object sees the same node.
+ *
+ * @param <T> the element type
  */
 public final class MichaelScottQueue<T> {
 
@@ -66,7 +69,7 @@ public final class MichaelScottQueue<T> {
    *     production
    */
   public MichaelScottQueue(Hook hook) {
-    this.hook = hook;
+    this.hook = Objects.requireNonNull(hook, "hook");
     Node<T> dummy = new Node<>(null);
     this.head = new AtomicReference<>(dummy);
     this.tail = new AtomicReference<>(dummy);
@@ -154,9 +157,9 @@ public final class MichaelScottQueue<T> {
         continue;
       }
 
-      // Step 3: read the value before the CAS. After the CAS another dequeuer may already
-      // dequeue past next, and the value could be cleared; before it, next is still the
-      // first real node, so the value is valid if our CAS wins.
+      // Step 3: read the value before the CAS, as the original algorithm does: where nodes are
+      // reused, next may carry another item right after the CAS. Here only the thread that wins
+      // the CAS clears next.value, so the order is a safe habit and not a necessity.
       T value = next.value;
 
       // A stall test freezes the thread here, between reading and swinging head.

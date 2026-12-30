@@ -30,7 +30,11 @@ public final class Slots {
     }
   }
 
-  /** Returns the number of slots. */
+  /**
+   * Returns the number of slots.
+   *
+   * @return the capacity given at construction
+   */
   public int capacity() {
     return taken.length;
   }

@@ -1,6 +1,7 @@
 package handbook.ex10_counting;
 
 import handbook.common.Hook;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLongArray;
 
 /**
@@ -58,7 +59,7 @@ public final class NetworkCounter {
   public NetworkCounter(int width, Hook hook) {
     this.network = new Bitonic(width); // validates the width
     this.width = width;
-    this.hook = hook;
+    this.hook = Objects.requireNonNull(hook, "hook");
     this.wires = new AtomicLongArray((width + 2) * STRIDE);
   }
 
@@ -66,6 +67,8 @@ public final class NetworkCounter {
    * Returns the network width.
    *
    * <p>Progress: wait-free. Linearization point: the read of the final field {@code width}.
+   *
+   * @return the number of wires, as given at construction
    */
   public int width() {
     return width;

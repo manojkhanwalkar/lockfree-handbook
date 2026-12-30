@@ -37,6 +37,8 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * <p>Pitfall (kept, not fixed): {@code state} keeps a reference to the last node of each thread's
  * last call, and nodes keep their values, so an idle thread's old node and the nodes linked after
  * it stay reachable until that thread calls again. The paper has the same property.
+ *
+ * @param <T> the element type
  */
 public final class WaitFreeQueue<T> {
 

@@ -1,6 +1,7 @@
 package handbook.common;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -65,5 +66,26 @@ class WorkersTest {
     } finally {
       Thread.interrupted(); // clear the flag so later tests are unaffected
     }
+  }
+
+  @Test
+  void failureIsReportedEvenWhenTheOtherWorkersThenHang() {
+    CountDownLatch never = new CountDownLatch(1);
+    AssertionError e =
+        assertThrows(
+            AssertionError.class,
+            () ->
+                Workers.run(
+                    2,
+                    Duration.ofMillis(500),
+                    id -> {
+                      if (id == 0) {
+                        throw new IllegalStateException("root cause");
+                      }
+                      never.await(); // waits for the worker that failed
+                    }));
+    never.countDown();
+    assertFalse(e instanceof Workers.TimeoutError, "the failure was reported as a mere timeout");
+    assertTrue(e.getMessage().contains("root cause"), e.getMessage());
   }
 }

@@ -1,6 +1,7 @@
 package handbook.ex02_spsc;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -17,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -41,13 +43,13 @@ class SpscRingConcurrentTest {
     return p;
   }
 
-  /** Twenty seeds, each with its own capacity and item count: order and totals must always hold. */
+  /** Capacities 1 to 128 in turn, random item counts: order and totals must always hold. */
   @ParameterizedTest
   @EnumSource(Ordering.class)
   void concurrentTransferKeepsOrderAndLosesNothing(Ordering ordering) {
     for (int run = 0; run < 20; run++) {
-      Random random = new Random(Config.seed() + run);
-      int capacity = 1 << random.nextInt(8);
+      Random random = Config.random(Config.seed(), run);
+      int capacity = 1 << (run % 8);
       int items = 20_000 + random.nextInt(30_000);
       String context = ordering + " run " + run + " capacity " + capacity + " items " + items;
       SpscRing<Integer> ring = new SpscRing<>(capacity, ordering);
@@ -176,7 +178,7 @@ class SpscRingConcurrentTest {
     int capacity = 2;
     LinChecker.Model<List<Integer>> model = queueModel(capacity);
     for (int run = 0; run < 2_000; run++) {
-      Random random = new Random(Config.seed() + run);
+      Random random = Config.random(Config.seed(), run);
       int offers = 1 + random.nextInt(5);
       int polls = 1 + random.nextInt(5);
       SpscRing<Integer> ring = new SpscRing<>(capacity, ordering);
@@ -199,6 +201,46 @@ class SpscRingConcurrentTest {
       assertTrue(
           LinChecker.isLinearizable(history.calls(), model),
           ordering + " run " + run + " not linearizable: " + history.calls());
+    }
+  }
+
+  /**
+   * Store buffering, the one thing {@code VOLATILE} adds: with one item in a ring of two, two
+   * offers race two polls. If the second offer is refused, the first item was still inside, so the
+   * second poll must find the first offer's item. {@code ACQUIRE_RELEASE} breaks this now and then,
+   * and nothing is asserted about it: whether it shows depends on the hardware.
+   */
+  @Test
+  void fullAndEmptyNeverContradictEachOtherWithVolatile() {
+    int rings = 1_000;
+    for (int batch = 0; batch < 200; batch++) {
+      List<SpscRing<Integer>> fresh = new ArrayList<>();
+      for (int i = 0; i < rings; i++) {
+        SpscRing<Integer> ring = new SpscRing<>(2, Ordering.VOLATILE);
+        ring.offer(0);
+        fresh.add(ring);
+      }
+      boolean[] secondOfferRefused = new boolean[rings];
+      boolean[] secondPollEmpty = new boolean[rings];
+      Workers.run(
+          2,
+          TIMEOUT,
+          id -> {
+            // No History here: its shared clock would itself order the calls and hide the effect.
+            for (int i = 0; i < rings; i++) {
+              SpscRing<Integer> ring = fresh.get(i);
+              if (id == 0) {
+                boolean first = ring.offer(1);
+                secondOfferRefused[i] = first && !ring.offer(2);
+              } else {
+                Integer first = ring.poll();
+                secondPollEmpty[i] = first != null && ring.poll() == null;
+              }
+            }
+          });
+      for (int i = 0; i < rings; i++) {
+        assertFalse(secondOfferRefused[i] && secondPollEmpty[i], "both full and empty, ring " + i);
+      }
     }
   }
 }

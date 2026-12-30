@@ -72,14 +72,14 @@ public final class QueueConsensus<T> implements Consensus<T> {
    * @param hook the pause points, normally {@link Hook#NONE}
    */
   public QueueConsensus(Hook hook) {
-    this.hook = hook;
+    this.hook = Objects.requireNonNull(hook, "hook");
   }
 
   /**
    * Proposes a value and returns the agreed one.
    *
-   * <p><b>Progress:</b> wait-free. At most one compare-and-set, one fetch-and-add and one read, no
-   * loop and no waiting for the other thread.
+   * <p><b>Progress:</b> wait-free where the hardware provides fetch-and-add. At most one
+   * compare-and-set, one fetch-and-add and one read, no loop and no waiting for the other thread.
    *
    * <p><b>Linearization point:</b> the {@code getAndIncrement} that takes a token. The thread that
    * draws {@code WIN} fixes the decision with that step; the thread that draws {@code LOSE}

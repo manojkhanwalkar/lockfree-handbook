@@ -26,7 +26,11 @@ import java.util.concurrent.atomic.AtomicReference;
 final class StaleWalk {
   private StaleWalk() {}
 
-  /** An add call in the recorded history. */
+  /**
+   * An add call in the recorded history.
+   *
+   * @param value the value added
+   */
   record Add(int value) {}
 
   /** A removeMin call in the recorded history. */

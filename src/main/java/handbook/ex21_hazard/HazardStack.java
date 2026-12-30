@@ -27,6 +27,15 @@ public final class HazardStack {
   /** Builds the reclamation domain; package-private so the tests can plug in a broken one. */
   @FunctionalInterface
   interface DomainFactory {
+    /**
+     * Builds the domain for one stack.
+     *
+     * @param threads how many thread ids will use it
+     * @param slotsPerThread hazard slots per thread
+     * @param recycler takes back nodes that are safe to reuse
+     * @param hook the pause points
+     * @return a new domain
+     */
     HazardDomain<Node> create(
         int threads, int slotsPerThread, HazardDomain.Recycler<Node> recycler, Hook hook);
   }
@@ -37,7 +46,10 @@ public final class HazardStack {
    * only by a thread that protected it, so the CAS and the hazard slot supply the ordering.
    */
   static final class Node {
+    /** The pushed value, or {@link HazardStack#POISON} once the node has been recycled. */
     long value;
+
+    /** The node below this one; null at the bottom of the stack and after recycling. */
     Node next;
   }
 
@@ -76,6 +88,13 @@ public final class HazardStack {
     this(threads, hook, HazardDomain::new);
   }
 
+  /**
+   * Creates a stack whose domain comes from {@code factory}; one hazard slot per thread.
+   *
+   * @param threads the number of thread ids, at least 1
+   * @param hook the pause points
+   * @param factory builds the domain
+   */
   HazardStack(int threads, Hook hook, DomainFactory factory) {
     this.hook = hook;
     this.domain = factory.create(threads, 1, this::recycle, hook);
@@ -206,7 +225,9 @@ public final class HazardStack {
   }
 
   /**
-   * Returns how many nodes were ever allocated; reuse keeps this near the peak stack size.
+   * Returns how many nodes were ever allocated. Reuse keeps this near the peak stack size when
+   * every thread both pushes and pops. A recycled node goes to the thread that popped it, so a
+   * thread that only pushes finds its free list empty and allocates every time.
    *
    * @return the number of allocations so far
    */

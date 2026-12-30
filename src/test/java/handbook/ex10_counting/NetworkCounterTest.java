@@ -84,7 +84,7 @@ class NetworkCounterTest {
                   threads,
                   LIMIT,
                   id -> {
-                    Random random = new Random(seed * 31 + id);
+                    Random random = Config.random(seed * 31, id);
                     for (int i = 0; i < per; i++) {
                       long t = c.next(random.nextInt(w));
                       assertTrue(t >= 0 && t < total, "ticket out of range: " + t);
@@ -199,5 +199,11 @@ class NetworkCounterTest {
     assertTrue(!ta.isAlive(), "A did not finish after the release");
     assertEquals(null, failure[0]);
     assertEquals(2, a.get(0));
+  }
+
+  @Test
+  void nullHookIsRejectedAtConstruction() {
+    // Found later, inside next, it would lose a token that has already crossed the balancers.
+    assertThrows(NullPointerException.class, () -> new NetworkCounter(2, null));
   }
 }

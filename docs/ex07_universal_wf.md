@@ -42,7 +42,7 @@ while (mine.seq == 0) {
   Node<S, R> before = head.get(mySlot);
   // HELPING: the position being filled is before.seq + 1; its owner is that number mod n.
   ...
-  Node<S, R> owner = announce.get(slot((before.seq + 1) % count));
+  Node<S, R> owner = announce.get(slot((int) ((before.seq + 1) % count)));
   Node<S, R> prefer = owner.seq == 0 ? owner : mine;
   // LINEARIZATION POINT: the node chosen here (whoever proposed it) becomes the successor.
   Node<S, R> after = before.consensus.decide(prefer);
@@ -89,7 +89,7 @@ decide: B wins, seq 3
 
 *Progress, the loop:* each iteration is one wait-free consensus call. After thread `i` announces, it reads the highest known node. From there every new position `s` is filled with the pending node of thread `s mod n` if it has one, so within `n` positions position `i`'s turn arrives and its node is chosen by everybody. One more iteration can be spent catching up on a decision made between the announcement and the read, hence `n + 1`. The tests assert that no call exceeds the bound; the demo run showed 9 for `n = 8`.
 
-*Progress, the replay:* this is separate. The replay is wait-free (it takes no locks and waits for nobody) but it is not bounded in `n`: once the node is linearized its length is fixed by how many operations *others* completed since this thread's last call, and a thread that was away a long time replays a lot. Call the whole `apply` wait-free in its shared-memory steps, not bounded in `n` or in elapsed time. An operation that throws stays in the log: replay saves its position first, drops the exception on threads that are not the caller, and rethrows it only to the caller. (Hardware note: nothing here needs more than a CAS; the guarantee holds on any machine with one.)
+*Progress, the replay:* this is separate. The replay is wait-free (it takes no locks and waits for nobody) but it is not bounded in `n`: once the node is linearized its length is fixed by how many operations *others* completed since this thread's last call, and a thread that was away a long time replays a lot. Call the whole `apply` wait-free in its shared-memory steps, not bounded in `n` or in elapsed time. An operation that throws stays in the log: replay saves its position first, drops the exception on threads that are not the caller, and rethrows it only to the caller. The one exception is a thread that runs out of stack or memory during the replay: that error is its own, its copy may be half updated, so the error is always passed on and its later calls are refused. (Hardware note: nothing here needs more than a CAS; the guarantee holds on any machine with one.)
 
 *Why one node cannot appear twice:* a node is proposed only while its `seq` is 0, and `seq` is set by every thread that passes the position where the node was decided, before it moves on. A thread that proposes a node just after another thread decided its position finds the cell already decided: `decide` returns the stored winner, not the proposal, so the late proposal is dropped and the node is linked only once, after its predecessor. `seq` is a `long`, so positions do not wrap in any run that fits in memory.
 
@@ -120,7 +120,7 @@ Notice that the bound is reached but not passed, and the slow thread needs fewer
 - **Not announcing first.** Without the announcement helpers have nothing to help, and a call can lose every race.
 - **Setting `seq` before `next`.** A reader could see a position whose link is still empty and fail on the replay.
 - **Proposing a node already in the log.** The same operation would run twice. Check `seq == 0` first.
-- **Forgetting the retained log.** An idle thread keeps its old replay position, so the log behind it cannot be collected. Memory grows until every thread has called `apply` again, and nothing here ever trims the log.
+- **Forgetting the retained log.** An idle thread keeps its old replay position, so the log behind it cannot be collected. Memory grows until every thread has called `apply` again; only then can the garbage collector take the old part of the log. A thread whose copy was closed (section 7) cannot call again, so from then on the log is kept from its position onwards.
 - **Non-deterministic operations.** Each thread runs every operation on its own copy; random or time-based operations give different copies.
 - **Counting the bound as a time bound.** It limits loop iterations, not the length of the replay.
 

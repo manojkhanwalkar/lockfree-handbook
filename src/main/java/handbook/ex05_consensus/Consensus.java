@@ -35,6 +35,10 @@ public interface Consensus<T> {
    */
   T decide(int me, T proposal);
 
-  /** Returns how many threads this object serves: ids {@code 0..threads()-1}. */
+  /**
+   * Returns how many threads this object serves: ids {@code 0..threads()-1}.
+   *
+   * @return the number of thread ids
+   */
   int threads();
 }

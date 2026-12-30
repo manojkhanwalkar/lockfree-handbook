@@ -25,6 +25,11 @@ public final class Workers {
   public static final class TimeoutError extends AssertionError {
     private static final long serialVersionUID = 1L;
 
+    /**
+     * Creates the error.
+     *
+     * @param message says what timed out
+     */
     TimeoutError(String message) {
       super(message);
     }
@@ -49,8 +54,8 @@ public final class Workers {
    * @param timeout the longest to wait for all of them
    * @param body the work each thread does
    * @return how long the run took, from release of the gate to the last thread finishing
-   * @throws TimeoutError if the timeout expires
-   * @throws AssertionError if a worker throws
+   * @throws TimeoutError if the timeout expires and no worker has failed
+   * @throws AssertionError if a worker throws, also when the others then never finish
    */
   public static Duration run(int n, Duration timeout, Body body) {
     CountDownLatch ready = new CountDownLatch(n);
@@ -86,6 +91,12 @@ public final class Workers {
       go.countDown();
       if (!done.await(timeout.toNanos(), TimeUnit.NANOSECONDS)) {
         dumpStacks(threads);
+        Throwable early = failure.get();
+        if (early != null) {
+          // One worker failed and the rest hung, most likely because of it: report the cause.
+          throw new AssertionError(
+              "worker failed: " + early + "; others still ran after " + timeout, early);
+        }
         throw new TimeoutError("timed out after " + timeout + "; stacks dumped above");
       }
       Duration elapsed = Duration.ofNanos(System.nanoTime() - start);

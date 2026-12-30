@@ -76,6 +76,9 @@ public final class WaitFreeUniversal<S, R> {
   /** The last log node thread i has replayed; only thread i touches it. */
   private final Object[] replayed;
 
+  /** Why thread i's copy can no longer be trusted, or null; only thread i touches it. */
+  private final VirtualMachineError[] broken;
+
   /** Loop iterations of thread i's latest call; only thread i writes it. */
   private final int[] iterations;
 
@@ -103,7 +106,14 @@ public final class WaitFreeUniversal<S, R> {
     this(n, factory, hook, 1);
   }
 
-  /** Test seam: starts the log at position {@code firstSeq}, to reach large positions quickly. */
+  /**
+   * Test seam: starts the log at position {@code firstSeq}, to reach large positions quickly.
+   *
+   * @param n the number of threads, at least 1
+   * @param factory creates one fresh, equal initial state per thread
+   * @param hook the pause points
+   * @param firstSeq the log position of the sentinel node; the public constructors use 1
+   */
   WaitFreeUniversal(int n, Supplier<S> factory, Hook hook, long firstSeq) {
     if (n < 1) {
       throw new IllegalArgumentException("n must be at least 1");
@@ -116,6 +126,7 @@ public final class WaitFreeUniversal<S, R> {
     head = new AtomicReferenceArray<>(cells);
     state = new Object[cells];
     replayed = new Object[cells];
+    broken = new VirtualMachineError[cells];
     iterations = new int[cells];
     // One sentinel (seq 1 unless the test seam says otherwise) is every thread's announcement, head
     // and replay position.
@@ -128,12 +139,21 @@ public final class WaitFreeUniversal<S, R> {
     }
   }
 
-  /** Length of the per-thread arrays; tests check the padding at the far end. */
+  /**
+   * Length of the per-thread arrays; tests check the padding at the far end.
+   *
+   * @return the number of array cells, padding included
+   */
   int capacity() {
     return announce.length();
   }
 
-  /** Array index of thread {@code i}: slot 0 is one stride in, away from the array header. */
+  /**
+   * Array index of thread {@code i}: slot 0 is one stride in, away from the array header.
+   *
+   * @param i the thread id
+   * @return the index of that thread's cell
+   */
   static int slot(int i) {
     return (i + 1) * STRIDE;
   }
@@ -148,16 +168,26 @@ public final class WaitFreeUniversal<S, R> {
    * own steps (the guide discusses this).
    *
    * <p><b>Linearization point:</b> the consensus call that puts this operation's node in the log
-   * (the successful CAS in that node's {@link OneShotCas}, possibly executed by a helper).
+   * (the successful CAS in the {@link OneShotCas} of the node before it, possibly executed by a
+   * helper).
    *
    * <p><b>Why it holds:</b> after announcing, the next log position is claimed by thread {@code s
    * mod n}'s pending node, so within {@code n} positions this node is proposed by everyone and
    * chosen. Every node has one successor, so the log is a single sequence.
    *
+   * <p><b>If {@code op} throws,</b> the throwable reaches its caller only; other threads drop it
+   * when they replay the operation. A {@link VirtualMachineError} (stack or memory exhausted) is
+   * different: it normally says something about the thread that replays, not about the operation.
+   * It always reaches the calling thread, whose copy may be incomplete from then on, so its later
+   * calls are refused. An operation that itself needs too much stack or memory does this to every
+   * thread that replays it.
+   *
    * @param me this thread's number, {@code 0 <= me < n}
    * @param op a deterministic operation on a private copy of the state
    * @return the result {@code op} gave on the state as it was at its place in the log
    * @throws IllegalArgumentException if {@code me} is out of range
+   * @throws IllegalStateException if an earlier call by thread {@code me} ended in a {@link
+   *     VirtualMachineError} while it replayed operations
    */
   public R apply(int me, Function<S, R> op) {
     if (me < 0 || me >= count) {
@@ -165,6 +195,9 @@ public final class WaitFreeUniversal<S, R> {
     }
     Objects.requireNonNull(op, "op");
     int mySlot = slot(me);
+    if (broken[mySlot] != null) {
+      throw new IllegalStateException("this thread's copy is incomplete", broken[mySlot]);
+    }
     Node<S, R> mine = new Node<>(op, 0, hook);
     // Step 1: announce, before reading the log position in step 2. The n + 1 bound relies on this
     // order: any decision made after the announcement is then seen by the read or counted as an
@@ -233,9 +266,15 @@ public final class WaitFreeUniversal<S, R> {
         if (at == mine) {
           result = r;
         }
-      } catch (RuntimeException e) {
-        // Another thread's operation threw: its caller gets the exception, not this one. The
-        // state change it made before throwing is the same on every thread's copy.
+      } catch (VirtualMachineError e) {
+        // THIS thread ran out of stack or memory, perhaps halfway through the operation. Its copy
+        // may now differ from the others, so it must not be used again.
+        broken[mySlot] = e;
+        throw e;
+      } catch (Throwable e) {
+        // Another thread's operation threw: its caller gets the throwable, not this one, also when
+        // it is an Error. Operations are deterministic, so the state change made before throwing is
+        // the same on every copy.
         if (at == mine) {
           throw e;
         }

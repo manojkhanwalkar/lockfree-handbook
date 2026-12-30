@@ -86,7 +86,7 @@ public final class Demo {
         threads,
         LIMIT,
         id -> {
-          Random random = new Random(seed + id);
+          Random random = Config.random(seed, id);
           // Thread 0 sends three extra tokens so the total is not a multiple of the width.
           for (int i = 0; i < PER_THREAD + (id == 0 ? 3 : 0); i++) {
             counter.next(random.nextInt(WIDTH));

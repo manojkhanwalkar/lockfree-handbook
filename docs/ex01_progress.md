@@ -32,7 +32,7 @@ Think of a single shared pen at a signing desk. With a **lock**, whoever holds t
 | `StablePair` | Obstruction-free consistent read of two volatile fields with version numbers (single writer per field). |
 | `Demo` | Freezes one thread in each counter, then a contended run and a starved pair read. |
 
-From `handbook.common` it uses `Hook` (pause points) and `StallTest.Gate` (freezes a thread at a point), `Workers`, `Config` and `Stopwatch`. The tests also use `StallTest.othersFinish`.
+From `handbook.common` it uses `Hook` (pause points), `StallTest` (`Gate` freezes a thread at a point, `othersFinish` checks that the rest carry on), `Workers`, `Config` and `Stopwatch`.
 
 The pause points are `lock.held`, `cas.beforeCas`, `fai.beforeAdd`, `pair.midCollect` and `pair.betweenCollects`.
 
@@ -165,7 +165,7 @@ collects match -> return (1, 1)
 **Progress.**
 - *Blocking:* a thread that stalls with the lock stops everyone. The stall test freezes one at `lock.held` and the others time out.
 - *Lock-free:* a CAS fails only because another increment succeeded. The stall test freezes threads at `cas.beforeCas`; they hold nothing, so the others finish, even when all but one thread is frozen.
-- *Wait-free:* the body has no loop. The test counts pause-point passes and requires exactly one per call under contention, so the step bound is 1. This is "wait-free where the hardware provides fetch-and-add": on x86 it is one `lock xadd`.
+- *Wait-free:* the body has no loop, which you can read in the source; that is why the step bound is 1. The test counts pause-point passes and requires exactly one per call under contention, but it could not see a loop placed after the pause point. This is "wait-free where the hardware provides fetch-and-add": on x86 it is one `lock xadd`.
 - *Obstruction-free:* if the writer changes the pair between every two collects, the reader retries forever (the test makes it retry 500 times and then lets it finish). When the writer pauses, the read returns.
 
 A stall test can refute a progress claim but never prove one; it also cannot tell lock-free from wait-free, which is why the step-count test exists.
@@ -182,6 +182,7 @@ Sample output (the seed, throughput and retry count vary):
 handbook.seed=-2490700228889551242 (replay with -Dhandbook.seed=-2490700228889551242)
 handbook.threads=8, seed -2490700228889551242
 == LockCounter (blocking): freeze one thread at lock.held ==
+  (expected: blocked threads' stack dumps may follow on stderr; they are the stalled others)
   other threads finished while it was frozen: NO (stalled)
   after release: count = 3001 (expected 3001)
 == CasCounter (lock-free): freeze one thread at cas.beforeCas ==

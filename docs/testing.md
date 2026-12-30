@@ -17,7 +17,7 @@ Style (Spotless, Checkstyle, Error Prone) and `RulesTest` run on every change in
 
 ## How selection works
 
-`scripts/select_tests.py` maps the changed files to units (an example package, or `common`) and prints a JSON matrix that CI turns into one parallel job per unit. For `common` changes it scans simple class names in the sources to find users, which is deliberately conservative: a false positive runs one extra example, never a missed one. `scripts/coverage_check.py` then holds each unit's own package to 95% from JaCoCo's CSV (a partial run cannot meet a whole-project gate).
+`scripts/select_tests.py` maps the changed files to units (an example package, or `common`) and prints a JSON matrix that CI turns into one parallel job per unit. For `common` changes it scans simple class names in the sources to find users, which is deliberately conservative: a false positive runs one extra example, never a missed one. `scripts/coverage_check.py` then holds each unit's own package to 95% from JaCoCo's CSV (a partial run cannot meet a whole-project gate). `scripts/check_guides.py` compares every Java excerpt in the example guides with the code, ignoring comments and indentation; `...` marks left-out lines. The script tests run it on every PR, docs-only ones included.
 
 Trade-off: a shared structure's tests live in the example that teaches it, so a PR that changes only the structure is gated on the structure's dependents, and the structure's own 95% figure is confirmed by the full run on `main` and the nightly run.
 

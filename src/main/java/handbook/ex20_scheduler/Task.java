@@ -12,9 +12,10 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
  * finishes the last one schedules {@code onChildrenDone} (the <em>continuation</em>), which runs as
  * a unit of its own, possibly on another worker. A task with no children has no continuation.
  *
- * <p>A task object is single use: it can be forked (or invoked) once. Results written by a child
- * are visible to the parent's continuation, because the last child's decrement of the parent's
- * counter, and the deque hand-over of the continuation, are ordered volatile operations.
+ * <p>A task object is single use: it can be forked (or invoked) once; only a fork that threw
+ * because the deque was full gives it back unused. Results written by a child are visible to the
+ * parent's continuation, because the last child's decrement of the parent's counter, and the deque
+ * hand-over of the continuation, are ordered volatile operations.
  */
 public abstract class Task {
   /** What a running task may do: fork children. Valid only during {@link Task#compute}. */
@@ -38,34 +39,52 @@ public abstract class Task {
 
   /** Which part of the task a scheduled unit runs. */
   enum Phase {
+    /** Run {@link Task#compute}. */
     BODY,
+    /** Run {@link Task#onChildrenDone}. */
     CONTINUATION
   }
 
-  // Set once, before the task becomes visible to another thread (fork or invoke), then read-only,
-  // so plain fields are safe: the deque push that publishes the task orders them.
+  /**
+   * The task that forked this one, or null for a root. Set once, before the task becomes visible to
+   * another thread (fork or invoke), then read-only, so a plain field is safe: the deque push that
+   * publishes the task orders it. (A fork whose push failed resets it; nobody saw the task then.)
+   */
   Task parent;
 
-  // Claimed with a CAS (see claim), so two threads that use the same task at once cannot both win.
-  // Volatile because the claim is the one write that other threads may race with.
+  /**
+   * The run this task belongs to, or null until it is forked or invoked. Claimed with a CAS (see
+   * {@link #claim}), so two threads that use the same task at once cannot both win. Volatile
+   * because the claim is the one write that other threads may race with.
+   */
   volatile StealingPool.Run run;
 
   private static final AtomicReferenceFieldUpdater<Task, StealingPool.Run> RUN =
       AtomicReferenceFieldUpdater.newUpdater(Task.class, StealingPool.Run.class, "run");
 
-  // Unfinished parts: 1 for the body itself, plus 1 per forked child. Whoever brings it to zero
-  // finishes the task. Incremented only by the task's own body before the child is visible.
+  /**
+   * Unfinished parts: 1 for the body itself, plus 1 per forked child. Whoever brings it to zero
+   * finishes the task. Incremented only by the task's own body before the child is visible.
+   */
   final AtomicInteger pending = new AtomicInteger(1);
 
-  // True once the body forked a child. Written by the body thread before it releases its part of
-  // pending; read by whoever brings pending to zero, which is ordered after that release.
+  /**
+   * True once the body forked a child. Written by the body thread before it releases its part of
+   * {@link #pending}; read by whoever brings it to zero, which is ordered after that release.
+   */
   boolean forked;
 
-  // Written only by the thread that brought pending to zero, before the continuation is pushed.
+  /**
+   * Which part the next scheduled unit runs. Written only by the thread that brought {@link
+   * #pending} to zero, before the continuation is pushed.
+   */
   Phase phase = Phase.BODY;
 
   /**
    * Attaches the task to {@code r} if it was never used; exactly one of any racing callers wins.
+   *
+   * @param r the run to join
+   * @return true if this call attached the task
    */
   final boolean claim(StealingPool.Run r) {
     return RUN.compareAndSet(this, null, r);

@@ -102,22 +102,37 @@ public final class SplitOrderedSet<T> {
    */
   public SplitOrderedSet(ToIntFunction<? super T> hasher, Hook hook) {
     this.hasher = Objects.requireNonNull(hasher, "hasher");
-    this.hook = hook;
+    this.hook = Objects.requireNonNull(hook, "hook");
     // Sentinel 0 has the smallest key (0), so it is the head of the whole list.
     buckets.set(0, new Node<>(sentinelKey(0), null, null));
   }
 
-  /** The key of an item: bit-reversed hash with the top bit forced on, so the key is odd. */
+  /**
+   * The key of an item: bit-reversed hash with the top bit forced on, so the key is odd.
+   *
+   * @param hash the item's hash
+   * @return the item's position key in the list
+   */
   public static int itemKey(int hash) {
     return Integer.reverse(hash | 0x80000000);
   }
 
-  /** The key of a bucket's sentinel: bit-reversed index, so the key is even. */
+  /**
+   * The key of a bucket's sentinel: bit-reversed index, so the key is even.
+   *
+   * @param index the bucket number, not negative
+   * @return the sentinel's position key in the list
+   */
   public static int sentinelKey(int index) {
     return Integer.reverse(index);
   }
 
-  /** The bucket this one splits from: its index without the highest set bit. */
+  /**
+   * The bucket this one splits from: its index without the highest set bit.
+   *
+   * @param index the bucket number, not negative; bucket 0 is its own parent
+   * @return the parent bucket's number
+   */
   public static int parent(int index) {
     return index & ~Integer.highestOneBit(index);
   }

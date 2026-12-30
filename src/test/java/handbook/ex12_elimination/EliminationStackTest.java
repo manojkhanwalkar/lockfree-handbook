@@ -79,7 +79,7 @@ class EliminationStackTest {
         }
       };
 
-  /** A one-slot stack whose waiters wait up to five seconds, with a collision hook bound to it. */
+  /** A one-slot stack whose waiters wait up to {@link #WAIT}, with a collision hook bound to it. */
   private static EliminationStack<Integer> collidingStack(ForcedCollision<Integer> collision) {
     var stack = new EliminationStack<Integer>(1, WAIT.toNanos(), collision);
     collision.bind(stack);

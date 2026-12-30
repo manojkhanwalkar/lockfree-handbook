@@ -54,7 +54,12 @@ public final class SimpleSnapshot<T> {
     }
   }
 
-  /** Creates a snapshot of {@code n} slots holding {@code initial}, with no pause points. */
+  /**
+   * Creates a snapshot of {@code n} slots holding {@code initial}, with no pause points.
+   *
+   * @param n the number of slots, at least 1
+   * @param initial the initial value of every slot, not null
+   */
   public SimpleSnapshot(int n, T initial) {
     this(n, initial, Hook.NONE);
   }
@@ -79,9 +84,11 @@ public final class SimpleSnapshot<T> {
   /**
    * Returns every slot's value as of one instant.
    *
-   * <p>Progress: obstruction-free, not lock-free or wait-free: if writers change some slot between
-   * every two collects, the scan never returns, although those writers make progress. Linearization
-   * point: any instant between the two identical collects.
+   * <p>Progress: obstruction-free, and not wait-free: a scan is only certain to finish once the
+   * writers leave it a quiet moment. If they change some slot between every two collects, it never
+   * returns. (Each failed round means that some update took effect, so the system as a whole keeps
+   * moving; it is the scan that has no promise.) Linearization point: any instant between the two
+   * identical collects.
    *
    * @return the snapshot and how many collects it took
    */
@@ -110,7 +117,11 @@ public final class SimpleSnapshot<T> {
     }
   }
 
-  /** Returns the snapshot only; progress and linearization point as for {@link #scanCounted()}. */
+  /**
+   * Returns the snapshot only; progress and linearization point as for {@link #scanCounted()}.
+   *
+   * @return one value per slot, in slot order
+   */
   public List<T> scan() {
     return scanCounted().values();
   }

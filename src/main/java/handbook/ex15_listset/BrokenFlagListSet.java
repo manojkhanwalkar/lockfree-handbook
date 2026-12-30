@@ -1,6 +1,7 @@
 package handbook.ex15_listset;
 
 import handbook.common.Hook;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -40,7 +41,7 @@ public final class BrokenFlagListSet<T extends Comparable<? super T>> {
    * @param hook called at {@code add.beforeCas}, between the flag check and the CAS
    */
   public BrokenFlagListSet(Hook hook) {
-    this.hook = hook;
+    this.hook = Objects.requireNonNull(hook, "hook");
   }
 
   /**

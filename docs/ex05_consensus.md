@@ -34,7 +34,7 @@ The strength of each event is its **consensus number**: the largest number of th
 
 It uses `handbook.common.Hook`, `Workers`, `StallTest` and `Config` (demo and tests), and `LinChecker` and `History` (tests). The three consensus classes use only the JDK and `handbook.common.Hook`. All three expose the pause points `consensus.afterPublish` and `consensus.afterDecide` through a `Hook`.
 
-Examples 6 and 7 do not import this package (examples may only import `handbook.common` and their own package). Their log nodes embed a one-shot CAS cell of their own, which is the same idea as `CasConsensus` with the proposal being the node itself, so nothing here moves to `common.structures`.
+Examples 6 and 7 do not import this package (examples may only import `handbook.common` and their own package). Their log nodes use the shared cell `handbook.common.structures.OneShotCas`, which is the same idea as `CasConsensus` with the proposal being the node itself.
 
 ## 5. Code walkthrough
 
@@ -202,4 +202,4 @@ The closest JDK pieces are `AtomicReference.compareAndSet(null, value)` (one-sho
 
 1. Change `Protocols.readWriteMin` so that each thread reads the other's slot twice before deciding. Does the explorer still find a disagreeing schedule? Predict the count first.
 2. Make `QueueConsensus` accept `me == 2` with a token array of three tokens. What does the loser of ticket 2 know? Write the protocol as steps and describe, in words, why it cannot name the winner.
-3. Move the publish in `CasConsensus.decide` to after the CAS and run the tests. Which test fails first, and why does the large agreement test not notice on your machine?
+3. Move the publish in `CasConsensus.decide` to after the CAS and run the tests. Which tests fail, which of them fail on every run, and which only by chance?

@@ -10,6 +10,7 @@ import java.io.Serial;
 public final class TransactionAbortedException extends RuntimeException {
   @Serial private static final long serialVersionUID = 1L;
 
+  /** Creates the exception, without a stack trace. */
   TransactionAbortedException() {
     super("transaction was aborted by a conflicting transaction", null, false, false);
   }

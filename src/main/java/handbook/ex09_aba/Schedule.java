@@ -11,9 +11,9 @@ import java.util.function.Function;
 
 /**
  * The scripted ABA schedule, shared by the demo and the tests. The stack holds a, b, c (top first).
- * A victim thread starts a pop and is frozen after reading the top node and the node below it. The
- * calling thread then pops two values and pushes {@code x}, which reuses the first popped node, and
- * releases the victim.
+ * A victim thread starts a pop and is frozen after reading the top node and the node below it. A
+ * rival thread then pops two values and pushes {@code x}, which reuses the first popped node, and
+ * the victim is released.
  */
 final class Schedule {
   private static final Duration WAIT = Duration.ofSeconds(5);
@@ -23,7 +23,7 @@ final class Schedule {
   /**
    * What the schedule produced.
    *
-   * @param rivalPops the values the calling thread popped, in order
+   * @param rivalPops the values the rival thread popped, in order
    * @param victimResult what the victim's pop returned
    * @param drained what was left, popped until empty
    * @param hookCalls how many times {@code pop.afterReadNext} was reached up to the victim's return
@@ -117,7 +117,13 @@ final class Schedule {
     return new Outcome(rival, result.get(), drained, hookCalls, stack.nodesAllocated());
   }
 
-  /** Waits up to {@code timeout} for a thread to freeze at the gate. */
+  /**
+   * Waits up to {@code timeout} for a thread to freeze at the gate.
+   *
+   * @param gate the gate to watch
+   * @param timeout the longest to wait
+   * @return true if the gate's threads arrived in time
+   */
   static boolean awaitFrozen(StallTest.Gate gate, Duration timeout) {
     try {
       return gate.awaitFrozen(timeout);
@@ -141,7 +147,12 @@ final class Schedule {
     }
   }
 
-  /** Waits up to {@code millis} for {@code thread} to end; throws if it is still alive. */
+  /**
+   * Waits up to {@code millis} for {@code thread} to end; throws if it is still alive.
+   *
+   * @param thread the thread to wait for
+   * @param millis the longest to wait, in milliseconds
+   */
   static void join(Thread thread, long millis) {
     try {
       thread.join(millis);

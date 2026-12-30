@@ -4,11 +4,11 @@ Test and demo infrastructure. It may block; it is not under study. Signatures on
 
 | Class | API |
 |---|---|
-| `Config` | `int threads()` (default `max(4, cpus)`, `-Dhandbook.threads`), `long seed()` (printed once, `-Dhandbook.seed`), `Random random(String label)` (reproducible stream per label) |
+| `Config` | `int threads()` (default `max(4, cpus)`, `-Dhandbook.threads`), `long seed()` (printed once, `-Dhandbook.seed`), `Random random(String label)` (reproducible stream per label), `Random random(long seed, int thread)` (reproducible stream per thread; use it instead of `new Random(seed + id)`, whose first draws are nearly the same for every thread) |
 | `Slots` | `new Slots(capacity)`, `int register()` (lowest free id, `IllegalStateException` when full), `void close(int id)`, `int capacity()` |
 | `Hook` | `Hook.NONE`; `void at(String point)`. Algorithms take a `Hook` in their constructor and call it at the points their spec names |
-| `Workers` | `Duration run(int n, Duration timeout, Workers.Body body)` where `Body.run(int id) throws Exception`. Starts all threads together, rethrows the first failure as `AssertionError`, dumps stacks to stderr on timeout |
-| `StallTest` | `StallTest.Gate(String point, int maxFrozen)` is a `Hook` that freezes threads at `point` (`awaitFrozen(Duration)`, `arrivals()`, `release()`). `boolean othersFinish(Gate, int victims, Body victimBody, int others, Body otherBody, Duration timeout)` returns true if the others finished; frozen threads are always released. `others` get ids `victims..victims+others-1` |
+| `Workers` | `Duration run(int n, Duration timeout, Workers.Body body)` where `Body.run(int id) throws Exception`. Starts all threads together, rethrows the first failure as `AssertionError` (also when the others then hang), dumps stacks to stderr on timeout and throws `Workers.TimeoutError` |
+| `StallTest` | `StallTest.Gate(String point, int maxFrozen)` is a `Hook` that freezes threads at `point` (`awaitFrozen(Duration)`, `arrivals()`, `release()`). `boolean othersFinish(Gate, int victims, Body victimBody, int others, Body otherBody, Duration timeout)` returns true if the others finished; frozen threads are always released, and one that does not finish after its release fails the test. `others` get ids `victims..victims+others-1` |
 | `Backoff` | `new Backoff()` or `new Backoff(minSpins, maxSpins)`; `backoff()` (spin with jitter, park at the cap), `reset()`, `limit()`. One instance per thread |
 | `Conservation<T>` | `in(T)` before inserting, `out(T)` after removing, `check(Collection<T> leftover)` throws if anything is lost or duplicated. Items must be distinct |
 | `History` | `<R> R record(int thread, Object op, Supplier<R> body)` records a timed call; `List<Call> calls()` |

@@ -52,9 +52,18 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  */
 public final class WorkStealingDeque<T> {
 
-  /** Outcome of {@link #steal}: an item, nothing seen, or a lost race. */
+  /**
+   * Outcome of {@link #steal}: an item, nothing seen, or a lost race.
+   *
+   * @param <T> the item type
+   */
   public sealed interface Steal<T> {
-    /** A thief took {@code item}. */
+    /**
+     * A thief took {@code item}.
+     *
+     * @param <T> the item type
+     * @param item the stolen item, never null
+     */
     record Stolen<T>(T item) implements Steal<T> {
       /** Rejects a null item. */
       public Stolen {
@@ -62,10 +71,18 @@ public final class WorkStealingDeque<T> {
       }
     }
 
-    /** The thief saw no item; see {@link WorkStealingDeque#steal()} for when that is exact. */
+    /**
+     * The thief saw no item; see {@link WorkStealingDeque#steal()} for when that is exact.
+     *
+     * @param <T> the item type
+     */
     record Empty<T>() implements Steal<T> {}
 
-    /** Another thread took the item the thief was aiming at; the deque may still hold items. */
+    /**
+     * Another thread took the item the thief was aiming at; the deque may still hold items.
+     *
+     * @param <T> the item type
+     */
     record Aborted<T>() implements Steal<T> {}
   }
 

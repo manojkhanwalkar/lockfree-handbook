@@ -23,7 +23,7 @@ The one subtle thing: when the producer bumps `tail`, the consumer must also be 
 | `SpscRing.OwnerGuard` (private) | Assertion mode: remembers the first producer and consumer threads and rejects others. |
 | `handbook.ex02_spsc.Demo` | Moves five million items through both flavours and shows the assertion mode. |
 
-It uses `handbook.common.Workers`, `Config`, `Stopwatch` (demo and tests) and `Conservation` (tests). The ring itself uses only the JDK.
+It uses `handbook.common.Workers`, `Config`, `Backoff`, `Stopwatch` (demo and tests) and `Conservation` (tests). The ring itself uses only the JDK.
 
 ## 5. Code walkthrough
 
@@ -96,11 +96,12 @@ Which edge makes the item visible? The consumer's acquire read of `tail` sees th
 
 ## 7. Why it is correct
 
-- **Linearization points.** A successful `offer` takes effect at its write of `tail`; a successful `poll` at its write of `head`. A `false` from `offer` (full) takes effect at its read of `head`; a `null` from `poll` (empty) at its read of `tail`.
+- **Linearization points.** A successful `offer` takes effect at its write of `tail`; a successful `poll` at its write of `head`. A `false` from `offer` (full) takes effect at its read of `head`; a `null` from `poll` (empty) at its read of `tail`. This holds for `Ordering.VOLATILE`; for `ACQUIRE_RELEASE` see the last point below.
 - **No lost or duplicated item.** Slot `i mod n` is written only when `tail - head < n` and read only when `head < tail`, and each index moves forward by one per success, so each item is written once and read once, in order.
 - **Stale reads are safe.** Each side sees the other's index possibly out of date, but only too small: the producer sees an old `head` (so thinks there is less room than there is), the consumer sees an old `tail` (so thinks there is less to take). The error is always on the cautious side.
 - **Wait-free.** Each call executes a fixed number of steps with no loop and no waiting on the other thread, so a stalled partner cannot delay it. (A full ring is simply reported to the caller.)
-- **Why acquire/release is enough.** The data flow is one-directional per index, so we need only the pairing "release write of an index, acquire read of the same index". No total order across both indices is needed, which is what `volatile` would add.
+- **Why acquire/release is enough to move the items.** The data flow is one-directional per index, so handing over an item needs only the pairing "release write of an index, acquire read of the same index". Every item arrives intact, once and in order.
+- **What acquire/release gives up.** `volatile` adds one total order over both indices, and linearizability needs it. Without it a thread's own index write may still be on its way when the thread reads the other index. Take a ring of two that holds one item, `z`. The producer calls `offer(x)`, `offer(y)` while the consumer calls `poll()`, `poll()`. They can return `true`, `false` (full) and `z`, `null` (empty). No order of the four calls explains that: `y` is refused only if `z` is still inside, and then the second `poll` must find `x`. How often this happens depends on the machine and its load: in several x86 runs of 2 million tries each it was between 0.001% and 2% with `ACQUIRE_RELEASE`, and never with `VOLATILE`. A `false` or `null` is then a little out of date, which a caller that tries again never notices. `fullAndEmptyNeverContradictEachOtherWithVolatile` checks the `VOLATILE` side. The recorded histories do not show the effect for `ACQUIRE_RELEASE`: the shared clock that `History` reads around every call orders the calls more strictly than the ring does.
 
 ## 8. Run it
 

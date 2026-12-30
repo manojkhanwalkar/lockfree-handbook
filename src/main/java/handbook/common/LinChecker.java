@@ -29,19 +29,34 @@ public final class LinChecker {
    * @param <S> an immutable state type with value-based {@code equals} and {@code hashCode}
    */
   public interface Model<S> {
-    /** Returns the initial state. */
+    /**
+     * Returns the initial state.
+     *
+     * @return the state before any call
+     */
     S init();
 
     /**
      * Applies one call to a state.
      *
+     * @param state the state before the call
+     * @param op the description of the operation, as recorded in the history
+     * @param result what the real call returned
      * @return the next state if {@code result} is what the object could legally return for {@code
      *     op} in {@code state}; empty if not
      */
     Optional<S> step(S state, Object op, Object result);
   }
 
-  /** Returns true if some legal sequential order of {@code calls} respects real time. */
+  /**
+   * Returns true if some legal sequential order of {@code calls} respects real time.
+   *
+   * @param <S> the model's state type
+   * @param calls the completed calls of one history, at most 62
+   * @param model the sequential specification the order must satisfy
+   * @return true if the history is linearizable against {@code model}
+   * @throws IllegalArgumentException if there are more than 62 calls
+   */
   public static <S> boolean isLinearizable(List<Call> calls, Model<S> model) {
     if (calls.size() > 62) {
       throw new IllegalArgumentException("history too long: " + calls.size());
@@ -103,6 +118,7 @@ public final class LinChecker {
    * @param structure creates a fresh structure; the function it returns performs one operation
    * @param nextOp picks a random operation
    * @param model the sequential specification
+   * @param <S> the model's state type
    * @throws AssertionError printing the failing history, if any history is not linearizable
    */
   public static <S> void stress(
@@ -125,7 +141,7 @@ public final class LinChecker {
           threads,
           Duration.ofSeconds(30),
           id -> {
-            Random random = new Random(seed + id);
+            Random random = Config.random(seed, id);
             for (int c = 0; c < callsPerThread; c++) {
               Object op = nextOp.apply(random);
               history.record(id, op, () -> object.apply(op));

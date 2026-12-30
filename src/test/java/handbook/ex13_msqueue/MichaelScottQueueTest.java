@@ -294,4 +294,10 @@ class MichaelScottQueueTest {
     valueField.setAccessible(true);
     assertNull(valueField.get(dummy));
   }
+
+  @Test
+  void nullHookIsRejectedAtConstruction() {
+    // Found later, inside enqueue, it would throw although the item is already linked.
+    assertThrows(NullPointerException.class, () -> new MichaelScottQueue<String>(null));
+  }
 }

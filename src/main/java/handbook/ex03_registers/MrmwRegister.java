@@ -26,6 +26,9 @@ public final class MrmwRegister {
   record Label(long stamp, int writer, int value) {
     /**
      * True if this label is later than {@code other}: bigger stamp, or equal stamp and bigger id.
+     *
+     * @param other the label to compare with
+     * @return true only if strictly later; false for two equal labels
      */
     boolean after(Label other) {
       return stamp != other.stamp ? stamp > other.stamp : writer > other.writer;

@@ -56,7 +56,12 @@ public final class EliminationArray<V> {
     return slots.length;
   }
 
-  /** Returns the slot at {@code index}; for tests. */
+  /**
+   * Returns the slot at {@code index}; for tests.
+   *
+   * @param index from 0 to {@code width() - 1}
+   * @return the exchanger in that slot
+   */
   Exchanger<V> slot(int index) {
     return slots[index];
   }

@@ -12,6 +12,15 @@ import handbook.common.Hook;
  * @param <N> the node type
  */
 final class BrokenEpochDomain<N> extends EpochDomain<N> {
+  /**
+   * Creates the broken domain.
+   *
+   * @param threads how many thread ids will use it, at least 1
+   * @param batch retires between attempts to advance the epoch, at least 1
+   * @param limit the cap on each thread's retired list, at least {@code batch}
+   * @param recycler called with every node a collect finds reclaimable
+   * @param hook the pause points
+   */
   BrokenEpochDomain(int threads, int batch, int limit, Recycler<N> recycler, Hook hook) {
     super(threads, batch, limit, recycler, hook);
   }

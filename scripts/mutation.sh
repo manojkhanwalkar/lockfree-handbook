@@ -4,17 +4,22 @@
 #   scripts/mutation.sh 13            example 13 (or the full exNN_name)
 #   scripts/mutation.sh common        the harness, without common.structures
 #   scripts/mutation.sh structures    common.structures, tested by every example that uses them
-#   scripts/mutation.sh --list        all units as a JSON array (the CI matrix)
+#   scripts/mutation.sh --list        all units with code to mutate, as a JSON array (the CI matrix)
 #
 # The report is in target/pit-reports/ (index.html, mutations.xml). See docs/testing.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 arg="${1:?usage: mutation.sh <NN|exNN_name|common|structures|--list>}"
 
+# Some examples are only a Demo: their algorithm is a shared structure, mutated as `structures`.
+has_code() {
+  [[ -n $(find "$1" -name '*.java' ! -name 'Demo*.java' ! -name package-info.java -print -quit) ]]
+}
+
 if [[ "$arg" == --list ]]; then
   printf '["common","structures"'
   for d in src/main/java/handbook/ex[0-9][0-9]_*/; do
-    printf ',"%s"' "$(basename "$d")"
+    if has_code "$d"; then printf ',"%s"' "$(basename "$d")"; fi
   done
   printf ']\n'
   exit 0
@@ -41,6 +46,10 @@ case "$arg" in
       [[ -d "$d" ]] && { name=$(basename "$d"); break; }
     done
     [[ -n "$name" ]] || { echo "no unit matching '$arg'" >&2; exit 2; }
+    has_code "src/main/java/handbook/$name" || {
+      echo "$name has nothing to mutate but its Demo; its algorithm is in: mutation.sh structures" >&2
+      exit 2
+    }
     classes="handbook.$name.*"
     tests="handbook.$name.*"
     ;;

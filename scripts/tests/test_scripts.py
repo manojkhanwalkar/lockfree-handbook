@@ -265,6 +265,19 @@ class MutationSummaryTest(unittest.TestCase):
         self.assertEqual(1, self.run_main(str(tree({"a/mutations.xml": "<mutations>"})))[0])
 
 
+class MutationUnitsTest(unittest.TestCase):
+    def test_the_list_leaves_out_examples_that_are_only_a_demo(self):
+        root = Path(__file__).resolve().parents[2]
+        units = json.loads(subprocess.run(
+            [str(root / "scripts/mutation.sh"), "--list"],
+            capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(["common", "structures"], units[:2])
+        for directory in (root / "src/main/java/handbook").glob("ex*"):
+            code = [f for f in directory.rglob("*.java")
+                    if not f.name.startswith("Demo") and f.name != "package-info.java"]
+            self.assertEqual(bool(code), directory.name in units, directory.name)
+
+
 class NightlyGateTest(unittest.TestCase):
     PATHS = ["src/", "pom.xml"]
 

@@ -53,7 +53,7 @@ The branch must also be up to date with `main`, and the history is linear. The r
 
 Coverage says a line ran. Mutation testing asks whether a test would notice if the line were wrong. [PIT](https://pitest.org) changes the compiled code a little (flips a comparison, removes a call, changes a return value) and runs the tests that cover it. If a test fails, the mutant is **killed**. If all pass, it **survived**.
 
-The `Nightly mutation` workflow (`.github/workflows/mutation.yml`) does this for `common`, `common.structures` and each example, one job each. It is scheduled every night and can be started by hand (`gh workflow run mutation.yml`); see [when a nightly run is skipped](#when-a-nightly-run-is-skipped). It never runs on a pull request and is not a required check. The `Demo` classes are not mutated: they print a walkthrough, and their output lines would drown the real findings. PIT is in the `mutation` Maven profile, so the normal build does not load it.
+The `Nightly mutation` workflow (`.github/workflows/mutation.yml`) does this for `common`, `common.structures` and each example, one job each. It is scheduled every night and can be started by hand (`gh workflow run mutation.yml`); see [when a nightly run is skipped](#when-a-nightly-run-is-skipped). It never runs on a pull request and is not a required check. The `Demo` classes are not mutated: they print a walkthrough, and their output lines would drown the real findings. Examples that are only a `Demo` (their algorithm is a shared structure) have no job of their own; `common.structures` covers them. PIT is in the `mutation` Maven profile, so the normal build does not load it.
 
 On your machine:
 

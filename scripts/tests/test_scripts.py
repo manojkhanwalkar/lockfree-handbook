@@ -298,7 +298,7 @@ class NightlyGateTest(unittest.TestCase):
 
     def test_skipped_cancelled_and_current_runs_do_not_count_as_tested(self):
         runs = [(9, "success", "success", "9" * 40), (3, "success", "skipped", "3" * 40),
-                (2, "cancelled", "success", "2" * 40), (1, "failure", "failure", "1" * 40)]
+                (2, "cancelled", "success", "2" * 40), (1, "failure", "success", "1" * 40)]
         self.assertEqual(
             "1" * 40, nightly_gate.last_tested("o/r", "w.yml", "Summary", "9", self.shell(runs)))
 

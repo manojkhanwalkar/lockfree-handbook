@@ -1,25 +1,43 @@
 # Example 4: Atomic snapshot
 
+> **Before you start.** Level: core. Read first: [example 1](ex01_progress.md), above all its `StablePair`. Terms used: [snapshot](glossary.md#snapshot), [torn read](glossary.md#torn-read), [helping](glossary.md#helping), [stamp](glossary.md#stamp), [wait-free](glossary.md#wait-free).
+
 ## 1. What you will learn
 
-You will see how several threads can each own one slot and still let anyone read **all** the slots as they were at a single instant, without a lock, and how a *helping* step turns a retrying read into one that always finishes. **Progress guarantee:** wait-free (`AtomicSnapshot`); the baseline `SimpleSnapshot.scan` is only obstruction-free. **AMP chapter:** 4.
+Several threads each own one slot. You will let anyone read **all** the slots as they were at a single instant, without a lock. You will also see how a *helping* step turns a read that may retry forever into one that always finishes.
+
+**Progress guarantee:** wait-free (`AtomicSnapshot`). The baseline `SimpleSnapshot.scan` is only obstruction-free. **AMP chapter:** 4.
 
 ## 2. The problem
 
-Suppose three threads each keep a counter in their own slot, and a monitor wants the total or a consistent view. Reading the slots one by one gives a *torn* view: by the time the monitor reads slot 2, slot 0 may have moved on, so the numbers it holds never existed together. A lock around everything fixes that, but a stalled writer then stops every reader and writer. The simple lock-free fix is the **double collect**: read every slot twice and trust the result only if nothing changed in between. That is correct but not enough: a writer that changes some slot between every two collects keeps the scanner retrying for as long as it likes, even though the writer itself is making progress.
+Two threads each keep a number in their own slot, and a monitor reads the slots one by one:
+
+| Step | Monitor | Writers | Slots |
+|---|---|---|---|
+| 1 | reads slot 0: 0 | | [0, 0] |
+| 2 | | slot 0 becomes 1 | [1, 0] |
+| 3 | | slot 1 becomes 1 | [1, 1] |
+| 4 | reads slot 1: 1 | | [1, 1] |
+
+The monitor reports [0, 1]. The slots never held that combination. This is a **torn read**.
+
+- **A lock** fixes it, but then one stalled writer stops every reader and writer.
+- **The double collect** is the simple lock-free fix: read every slot twice, and trust the result only if nothing changed in between. The answers are correct. But if some slot changes between every two collects, the reader retries for as long as that goes on.
 
 ## 3. The idea
 
-**Analogy.** A photographer wants one photo of three people who keep shuffling about. Taking two photos in a row and checking they match is the double collect: it works when everyone stands still for a moment. To make sure the photographer always gets a picture, every person who is about to move first takes a quick group photo of the room and pins it to their own chest. If the photographer sees the same person move *twice* while they are working, that person's second move began after the photographer started, so the photo pinned on them was taken during the photographer's own session: the photographer may hand that one over.
+A photographer wants one photo of three people who keep moving. Taking two photos and checking that they match is the double collect. It works only if everyone stands still for a moment.
+
+So we add a rule: **everyone who is about to move first takes a group photo and pins it to their chest.** If the photographer sees the same person move *twice* during the session, that person's second move began after the session started. So the photo pinned on them was also taken during the session, and the photographer may use it.
 
 In code:
 
-1. Each slot holds an immutable record of a **stamp** (a per-slot write counter), the **value**, and the **snapshot** its writer took just before writing.
-2. `scan` collects all slots again and again. Two consecutive collects with identical stamps are a valid snapshot.
-3. If one slot is seen changing a **second** time, return the snapshot stored in that slot's latest record.
-4. `update` calls `scan` first, then writes a new record containing the result.
+1. Each slot holds an immutable record: a **stamp** (how often this slot was written), the **value**, and the **snapshot** its writer took just before writing.
+2. `scan` collects all slots again and again. Two collects in a row with identical stamps are a valid snapshot.
+3. If one slot is seen to change a **second** time, `scan` returns the snapshot stored in that slot's latest record.
+4. `update` calls `scan` first, then writes a new record that contains the result.
 
-Each slot has exactly one writer, so writing needs no CAS: read your own slot, write the new record.
+Each slot has exactly one writer. So writing needs no CAS: read your own slot, then write the new record.
 
 ## 4. Code structure
 
@@ -60,7 +78,9 @@ Both snapshots take a `handbook.common.Hook` (`snap.afterCollect` after each col
   }
 ```
 
-The scan comes first and is the helping step: it leaves a fresh snapshot in the record for any scanner that sees this slot move twice. The write that follows is the **linearization point**. There is no CAS because only the owner of slot `me` ever writes it. Slots are `16` array cells apart (`STRIDE`), and slot 0 starts one stride in (`cellIndex(i) = (i + 1) * STRIDE`) so no writer shares a cache line with a neighbour or the array header; that is a performance choice that no test can prove.
+The scan comes first and is the helping step: it leaves a fresh snapshot in the record, for any scanner that sees this slot move twice. The write that follows is the **linearization point**.
+
+The slots are 16 array cells apart (`STRIDE`), and slot 0 starts one stride in: `cellIndex(i) = (i + 1) * STRIDE`. So no writer shares a [cache line](glossary.md#cache-line-and-false-sharing) with a neighbour or with the array header. That is a choice for speed, and no test can prove it.
 
 **`scanCounted()`** (`scan()` returns just its list):
 
@@ -112,7 +132,14 @@ The scan comes first and is the helping step: it leaves a fresh snapshot in the 
   }
 ```
 
-Reading the loop: `previous` and `current` are two reusable arrays, so a scan allocates no garbage per collect. A slot whose stamp differs between the two collects *moved*. If it had already moved earlier in this scan, we borrow its snapshot (the helping step). Otherwise we remember it moved once. If nothing moved, the collect is a clean snapshot. A failed round always marks one more slot as moved, which is why the loop is bounded.
+Reading the loop:
+
+- A slot *moved* if its stamp differs between the two collects.
+- **Nothing moved:** the collect is a clean snapshot. Return it.
+- **A slot moved for the second time in this scan:** borrow its snapshot. This is where the scanner is helped.
+- **Slots moved, but each for the first time:** remember them and collect again.
+
+A failed round always marks at least one more slot as moved. That is why the loop is bounded. The two arrays are reused, so a scan allocates no garbage per collect.
 
 **`collect`**, the volatile reads:
 
@@ -167,7 +194,7 @@ Three slots, each showing (stamp, value). The scanner is S; writer 0 is W0.
  after    the returned snapshot is the one W0's second update took, inside S's scan
 ```
 
-Timeline of the pitfall (why once is not enough). W0 scans and is frozen before its write, then slot 1 changes:
+Why is one change not enough? In this timeline W0 scans and is frozen before its write, and then slot 1 changes:
 
 ```
  time ->
@@ -176,19 +203,34 @@ Timeline of the pitfall (why once is not enough). W0 scans and is frozen before 
  S                                                            |--collect 1: [0,7]-- ...
 ```
 
-S sees slot 0 change once. The snapshot pinned to that record is `[0, 0]`, taken before S started and already out of date (slot 1 is 7). Borrowing it would return a state that never existed during S's scan. S must keep going: the next two collects are `[5, 7]` and `[5, 7]`, a clean snapshot.
+S sees slot 0 change once. The snapshot in that record is `[0, 0]`. It was taken before S started and is already out of date, because slot 1 is 7. Borrowing it would return a state that never existed during S's scan. So S must keep going. The next two collects are both `[5, 7]`: a clean snapshot.
 
 ## 7. Why it is correct
 
-**Linearization points.**
+**Where each call takes effect (linearization points).**
 
-- `update`: the volatile write of the new record. The embedded scan is not the linearization point.
-- `scan`, clean case: any instant between the two identical collects. Every slot kept the same stamp from its read in the first collect to its read in the second, stamps only grow, so every slot held the returned value at the moment between the two collects.
-- `scan`, borrowed case: the linearization point of the scan that produced the borrowed snapshot. That scan ran inside our scan: the second change we saw was an update call that began after the first change (a thread's calls are sequential), and the first change was written after our first collect read that slot. So that scan began after ours began and ended before our scan saw its record. By induction that scan returned a state that held at some instant inside its own interval, hence inside ours.
+- **`update`:** the volatile write of the new record, not the scan inside it.
+- **`scan`, clean case:** any instant between the two identical collects. Stamps only grow, so every slot held the returned value from its read in the first collect to its read in the second.
+- **`scan`, borrowed case:** the linearization point of the scan that produced the borrowed snapshot.
 
-**Progress.** Each failed round marks at least one more slot as moved once, and a slot seen moving a second time ends the scan. So at most `n` rounds can fail and round `n + 1` must end the scan: at most `n + 2` collects (the first plus `n + 1` re-collects) for a scanner that is not itself a writer. Inside `update` the caller's own slot cannot move, so the embedded scan needs at most `n + 1` collects. Everything else in `update` is one read and one write, so `update` is wait-free. The spec says "within `n + 1` collects"; the exact worst case, which a test pins from both sides, is `n + 2` for a pure scanner and `n + 1` inside `update` (see `DEVIATIONS.md`).
+**Why the borrowed snapshot is recent enough.** Call the two changes we saw in one slot the first and the second update.
 
-**What the tests can and cannot show.** The collect-bound tests drive the worst case with a rotating adversary and assert the exact counts. A stall test freezes a writer before its write and requires the others to finish; it refutes hidden waiting but cannot prove the absence of a loop. On x86 no test can detect a missing `volatile`, because the hardware already orders these accesses.
+1. The first update was written after our first collect read that slot.
+2. The same thread made both updates, one after the other. So the second update, and the scan inside it, began after our scan began.
+3. That inner scan ended before the second record was written, so before we saw the record.
+
+So the inner scan ran completely inside ours. By induction it returned a state that held at some instant inside its own interval, and that instant is also inside ours.
+
+**Progress: wait-free.** Each failed round marks at least one more slot as moved, and a slot that moves a second time ends the scan. With `n` slots, at most `n` rounds can fail.
+
+| Who scans | Most collects needed |
+|---|---|
+| A thread that is not a writer | `n + 2` (the first, plus `n + 1` more) |
+| A writer, inside `update` | `n + 1`, because its own slot cannot move meanwhile |
+
+The rest of `update` is one read and one write, so `update` is wait-free too. The spec says "within `n + 1` collects"; a test pins the exact numbers above from both sides (see [`DEVIATIONS.md`](../DEVIATIONS.md)).
+
+**What the tests can and cannot show.** The collect-bound tests drive the worst case with a scripted adversary and assert the exact counts. A stall test freezes a writer before its write and requires the others to finish. It can refute hidden waiting but cannot prove that no loop exists. On x86 no test can detect a missing `volatile`, because the hardware already orders these accesses.
 
 ## 8. Run it
 
@@ -210,7 +252,13 @@ handbook.threads=8, seed 42
 OK
 ```
 
-Notice: the simple scan needs 1002 collects while the adversary writes after every collect and returns only when it stops; the helping scan returns after 5 (`n + 2` for three slots) while the same adversary is still going. With real writers the helping scan stays within `n + 2` (here 5, the bound is 6), and the simple scan's worst case has no bound. The frozen writer holds no lock, so the others finish. (The seed line, thread count and the simple scan's maximum depend on your machine.)
+What to notice:
+
+- **First scenario.** The adversary writes after every collect. The simple scan needs 1002 collects and returns only when the adversary stops. The helping scan returns after 5 collects (`n + 2` for three slots), while the adversary is still going.
+- **Second scenario.** With real writers the helping scan stays within its bound of 6. The simple scan has no bound; here it once needed 529.
+- **Third scenario.** The frozen writer holds no lock, so the others finish.
+
+The seed line, the thread count and the simple scan's maximum depend on your machine.
 
 ## 9. Common mistakes
 
@@ -225,7 +273,9 @@ Notice: the simple scan needs 1002 collects while the adversary writes after eve
 
 ## 10. When to use it
 
-The JDK has no atomic snapshot of several independent variables. `ConcurrentHashMap` iteration is weakly consistent, and `AtomicReferenceArray` gives atomic single elements but no atomic view of all. If writers can share one lock, a read-write lock or one immutable object swapped with a single `AtomicReference` is simpler and usually faster: use `AtomicSnapshot` when each thread owns a slot, readers must see a true instant, and nobody may block.
+The JDK has no atomic snapshot of several independent variables. Iterating over a `ConcurrentHashMap` is only weakly consistent. `AtomicReferenceArray` makes single elements atomic, not a view of all of them.
+
+If blocking is acceptable, a read-write lock is simpler. If all writers can share one variable, so is one immutable object swapped through a single `AtomicReference`. Both are usually faster too. Use `AtomicSnapshot` when each thread owns a slot, readers must see a true instant, and nobody may block.
 
 ## 11. Try it yourself
 

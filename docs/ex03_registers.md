@@ -1,24 +1,53 @@
 # Example 3: Building stronger registers
 
+> **Before you start.** Level: core. Read first: [example 1](ex01_progress.md). Terms used: [register](glossary.md#register), [stamp](glossary.md#stamp), [linearizable](glossary.md#linearizable), [wait-free](glossary.md#wait-free), [slot](glossary.md#slot-and-thread-id).
+
 ## 1. What you will learn
 
-You will build a register that many threads can read and write correctly out of nothing stronger than a register with one reader and one writer. Three layers do it: a single-reader single-writer cell, a many-reader single-writer register (a table of stamped values), and a many-reader many-writer register (one table per writer). **Progress guarantee:** every method is **wait-free**: a fixed number of its own steps, whatever the other threads do. **AMP chapter:** 4.
+You will build a register that many threads can read and write correctly, out of nothing stronger than a register with one reader and one writer. Three layers do it:
 
-This is a construction exercise, not something to use. A Java `volatile` field is already an atomic many-reader many-writer register (see section 10).
+1. a cell with one reader and one writer;
+2. a register with many readers and one writer, made of a table of such cells;
+3. a register with many readers and many writers, made of one layer-2 register per writer.
+
+**Progress guarantee:** every method is wait-free: a fixed number of its own steps, whatever the other threads do. **AMP chapter:** 4.
+
+This is a construction exercise, not something to use. A Java `volatile` field is already an atomic register with many readers and writers (see section 10).
 
 ## 2. The problem
 
-A *register* is a shared variable with `read` and `write`. The weakest kind is **safe**: a read that overlaps a write may return anything. A **regular** register returns the old value or the new one when they overlap. An **atomic** register behaves as if every call took effect at one instant between its start and its end (it is linearizable).
+A **register** is a shared variable with `read` and `write`. Registers differ in what a read may return while a write is running:
 
-The gap between regular and atomic is easy to miss. Suppose a writer is updating a register for two readers. It tells reader A first. Reader A reads and gets the new value. Reader B starts after A has returned, but the writer has not got to B yet, so B reads the old value. Each read was allowed by "old or new", yet the pair goes backwards in time. An atomic register must never do that.
+| Kind | A read that overlaps a write returns |
+|---|---|
+| Safe | anything |
+| Regular | the old value or the new one |
+| Atomic | the old value or the new one, and later reads never go back: every call takes effect at one instant (it is linearizable) |
+
+The gap between regular and atomic is easy to miss. Suppose the writer must store the new value once for each reader:
+
+| Step | Writer | Reader A | Reader B |
+|---|---|---|---|
+| 1 | stores *new* for A | | |
+| 2 | *stalls* | reads *new*, returns | |
+| 3 | | | starts now, reads *old*, returns |
+| 4 | stores *new* for B | | |
+
+Each read alone was allowed by "old or new". But B started after A had returned, and still got an older value. Time went backwards. An atomic register must never do that.
 
 ## 3. The idea
 
-Think of a teacher telling a class of students the new homework. The teacher walks down the row and whispers it to one student at a time. A student who has heard it may be asked by a classmate, "what is the homework?", and the classmate gets the new answer, because the first student leaves a note on the classmate's desk before answering. Nobody who comes after an answered question can get an older answer than the one already given.
+Think of a teacher who tells a class the new homework by whispering to one student at a time. There is one extra rule: **before a student tells anyone the answer, they leave a note with it on every classmate's desk.** So nobody who asks later can get an older answer than one already given.
 
-That is the **copy step**: before a reader returns a value, it leaves it in a cell that every other reader will look at. Each value carries a version number (a **stamp**), so "newer" is always decidable: a reader takes the highest stamp it can find.
+**One writer, many readers.** The rule above is the **copy step**. Before a reader returns a value, it copies the value into a cell that every other reader will look at. Each value carries a **stamp**, a number that grows with every write. So a reader can always tell which value is newer: it takes the highest stamp it finds.
 
-For many writers, each writer owns one single-writer register. A writer looks at all registers, picks a stamp one bigger than the largest, and writes it into its own register. Two writers that look at the same moment pick the same stamp, so the stamp is paired with the writer's id: **(stamp, id)** is the label, compared stamp first, then id. Everyone agrees on that order.
+**Many writers.** Each writer owns one single-writer register. To write:
+
+1. Look at all the registers.
+2. Pick a stamp one larger than the largest seen.
+3. Write value and stamp into your own register.
+
+Two writers that look at the same moment pick the same stamp. So the stamp is paired with the writer's id. The label **(stamp, id)** is compared by stamp first, then by id, and everyone agrees on that order.
 
 ## 4. Code structure
 
@@ -169,21 +198,38 @@ store (1, id 0, 11) in register 0
 read -> biggest label is (1, id 1) -> 22
 ```
 
-Both used stamp 1. The id decides: (1, 1) is later than (1, 0), so 22 is the value of the later write, and the two writes overlapped, so either order was allowed.
+Both used stamp 1, so the id decides: (1, 1) is later than (1, 0), and the register holds 22. The two writes overlapped, so either order was allowed.
 
 ## 7. Why it is correct
 
-**Safe, regular, atomic.** `SrswCell` is atomic because a `volatile` read returns the latest volatile write. Everything above is built to be atomic too.
+**The bottom layer.** `SrswCell` is atomic because a `volatile` read returns the latest volatile write. The layers above are built to be atomic too.
 
-**Progress.** Every loop runs a fixed number of times (`n` for the table, `n` registers for layer 2). No loop waits for another thread, so a call finishes in a bounded number of its own steps: a write is `n` cell stores, a read `n` loads and `n - 1` stores, and an `MrmwRegister` call is about `n` times that plus one more write. The stall tests freeze a thread in the middle of a call and require the others to finish; that can refute wait-freedom but not prove it. The proof is the code: there is nothing to wait for.
+**Progress: wait-free.** Every loop runs a fixed number of times, and no loop waits for another thread.
 
-**Atomicity of `MrswRegister`.** There is no single line that is the linearization point; this is the usual situation for register constructions. Instead, take the order: writes by stamp, and each read right after the write whose stamp it returned. That order is legal for a register, and it respects real time because of two facts. (1) A read that starts after a write returned finds that write's stamp in its own diagonal cell, so it returns at least that stamp. (2) A read that starts after another read returned stamp s finds s in the cell the first reader copied, so it returns at least s. Both rely on stamps in each cell only ever increasing: the writer's stamps grow, and by induction on time every reader's successive results grow too, since each collects a column whose cells only grow.
+| Call | Steps |
+|---|---|
+| `MrswRegister.write` | `n` cell stores |
+| `MrswRegister.read` | `n` loads and `n - 1` stores |
+| `MrmwRegister` read or write | about `n` layer-1 reads, plus one layer-1 write for a write |
 
-**Atomicity of `MrmwRegister`.** Order writes by label (stamp, then id) and put each read after the write whose label it returned. A write that starts after another write returned collects that write's label (layer 1 is atomic), so its label is larger. Two overlapping writes may share a stamp, and the id gives them a fixed order. Reads cannot go backwards for the same reason as in layer 1.
+The stall tests freeze a thread in the middle of a call and require the others to finish. That can refute wait-freedom but not prove it. The proof is the code: there is nothing to wait for.
 
-**What the tests do and do not show.** `LinChecker` runs 2,000 recorded histories on each register, and a hand-recorded inversion history is rejected for the broken register. The recorded histories also caught a missing copy step on the 8-CPU test machine (5 of 5 runs, within the first dozen histories), but that depends on timing and is not guaranteed on every machine. The deterministic hook test (`realRegisterNeverShowsNewThenOld`) is the proof that catches it; the history check is a second net.
+**Why `MrswRegister` is atomic.** No single line is the linearization point; that is usual for register constructions. Instead we give an order for all calls: writes by stamp, and each read right after the write whose stamp it returned. That order is legal for a register. It also respects real time, because of two facts:
 
-**Not padded.** The cells are separate small objects and neighbouring ones may share a cache line, so the registers are not tuned against false sharing. They are a teaching construction; the speed is not the point.
+1. A read that starts after a write returned finds that write's stamp in its own diagonal cell. So it returns at least that stamp.
+2. A read that starts after another read returned stamp s finds s in the cell that the first reader copied to. So it returns at least s.
+
+Both facts need the stamps in each cell only ever to increase. The writer's stamps grow. By induction on time, every reader's successive results grow too, because each read collects a column whose cells only grow.
+
+**Why `MrmwRegister` is atomic.** Order the writes by label, and put each read after the write whose label it returned. A write that starts after another write returned collects that write's label, because layer 1 is atomic. So its own label is larger. Two overlapping writes may share a stamp, and the id then gives them a fixed order. Reads cannot go backwards, for the same reason as in layer 1.
+
+**What the tests show.**
+
+- The deterministic test `realRegisterNeverShowsNewThenOld` uses a pause point and always catches a missing copy step.
+- `LinChecker` runs 2,000 recorded histories on each register. It also caught a missing copy step on the 8-CPU test machine, in 5 of 5 runs, within the first dozen histories. That depends on timing and is not guaranteed on every machine, so it is a second net.
+- A hand-recorded "new, then old" history is rejected for the broken register.
+
+**Not padded.** The cells are separate small objects, and neighbours may share a [cache line](glossary.md#cache-line-and-false-sharing). This is a teaching construction; speed is not the point.
 
 ## 8. Run it
 
@@ -208,7 +254,11 @@ handbook.threads=8, seed -8918436359630357995
 OK
 ```
 
-What to notice: in scenario 1 the broken register goes from new (1) to old (0) while the real one stays at new. Scenario 2 reports no bad history for either register. Scenario 3 freezes the writer after it stored one cell; the readers still finish, which a lock around the register would prevent. Replay a run with `-Dhandbook.seed=...`.
+What to notice:
+
+- **Scenario 1.** The broken register goes from new (1) to old (0). The real one stays at new.
+- **Scenario 2.** No bad history for either register.
+- **Scenario 3.** The writer is frozen after it stored one cell. The readers still finish. A lock around the register would prevent that.
 
 ## 9. Common mistakes
 
@@ -220,7 +270,7 @@ What to notice: in scenario 1 the broken register goes from new (1) to old (0) w
 
 ## 10. When to use it
 
-Do not use it. A `volatile` field is already an atomic register with many readers and many writers, and `AtomicReference`, `AtomicInteger` and friends add compare-and-set on top. The point of this example is to see what the hardware guarantee buys and how atomic behaviour can be assembled from weaker pieces, as in the proofs of AMP chapter 4.
+Do not use it. A `volatile` field is already an atomic register with many readers and many writers, and `AtomicReference`, `AtomicInteger` and their relatives add compare-and-set on top. The example shows what that hardware guarantee gives you, and how atomic behaviour can be assembled from weaker pieces.
 
 ## 11. Try it yourself
 

@@ -13,3 +13,4 @@ out/
 .env
 __pycache__/
 *.pyc
+acceptance-results/

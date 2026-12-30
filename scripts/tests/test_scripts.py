@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import acceptance_summary  # noqa: E402
 import check_guides  # noqa: E402
 import coverage_check  # noqa: E402
 import mutation_summary  # noqa: E402
@@ -333,6 +334,72 @@ class NightlyGateTest(unittest.TestCase):
             self.assertEqual(0, nightly_gate.main(["--workflow", "w", "--marker", "m", "src/"]))
         self.assertEqual("run=true\n", (root / "out").read_text())
         self.assertIn("**Running:**", (root / "sum").read_text())
+
+
+class AcceptanceSummaryTest(unittest.TestCase):
+    ARGS = ["--arch", "x86", "arm", "--seeds", "2", "--demos", "ex01_progress"]
+    NAMES = ["verify", "runall", "demo-ex01_progress", "seed-1", "seed-2"]
+
+    def run_main(self, drop=(), fail=()):
+        lines = [json.dumps({"arch": a, "name": n, "ok": (a, n) not in fail, "seconds": 2.5,
+                             "detail": "seed=2000006; boom" if (a, n) in fail else ""})
+                 for a in ("x86", "arm") for n in self.NAMES if (a, n) not in drop]
+        root = tree({"acceptance-x/results.jsonl": "\n".join(lines) + "\n"})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = acceptance_summary.main(self.ARGS + ["--", str(root)])
+        return code, out.getvalue()
+
+    def test_all_passing(self):
+        code, out = self.run_main()
+        self.assertEqual(0, code, out)
+        self.assertIn("| Full test suite, 2 seeds | 2/2 passed | 2/2 passed |", out)
+        self.assertIn("1/1, slowest ex01_progress 2.5 s", out)
+
+    def test_complete_means_every_result_exists_passed_or_not(self):
+        for drop, fail, expected in (
+            ((), {("arm", "seed-2")}, "true"),
+            ({("arm", "seed-2")}, (), "false"),
+        ):
+            out = Path(tempfile.mkdtemp()) / "out"
+            with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}):
+                self.run_main(drop=drop, fail=fail)
+            self.assertEqual(f"complete={expected}\n", out.read_text())
+
+    def test_names_the_failing_seed_and_arch(self):
+        code, out = self.run_main(fail={("arm", "seed-2")})
+        self.assertEqual(1, code)
+        self.assertIn("- arm: seed-2: seed=2000006; boom", out)
+        self.assertIn("2/2 passed | 1/2 passed", out)
+
+    def test_a_missing_result_is_a_failure(self):
+        for name in self.NAMES:
+            code, out = self.run_main(drop={("x86", name)})
+            self.assertEqual(1, code, name)
+            self.assertIn(f"- x86: {name}: no result", out)
+
+
+class AcceptanceScriptTest(unittest.TestCase):
+    def seed_run(self, mvnw_output):
+        """Run `acceptance.sh seed 1` in a copy whose mvnw only prints and fails."""
+        root = tree({"mvnw": f"#!/bin/sh\necho '{mvnw_output}'\nexit 1\n"})
+        (root / "scripts").mkdir()
+        script = Path(__file__).resolve().parents[1] / "acceptance.sh"
+        (root / "scripts/acceptance.sh").write_text(script.read_text())
+        (root / "mvnw").chmod(0o755)
+        subprocess.run(["bash", str(root / "scripts/acceptance.sh"), "seed", "1"],
+                       capture_output=True, check=False)
+        results = root / "acceptance-results/results.jsonl"
+        return results.read_text() if results.exists() else ""
+
+    def test_a_failed_download_records_no_result(self):
+        for line in ("wget: Failed to fetch https://x/maven.zip", "curl: Failed to fetch x",
+                     "Error: Failed to validate Maven distribution SHA-256",
+                     "[ERROR] Could not transfer artifact a:b"):
+            self.assertEqual("", self.seed_run(line), line)
+
+    def test_a_failing_test_run_is_recorded(self):
+        self.assertIn('"ok":false', self.seed_run("[ERROR] Tests run: 3, Failures: 1"))
 
 if __name__ == "__main__":
     unittest.main()

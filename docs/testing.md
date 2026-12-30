@@ -84,9 +84,22 @@ There is no threshold: survivors never fail the run. The run does fail, loudly, 
 - The tests race real threads, so a few mutants can be killed one night and survive the next. The seed is fixed (`-Dhandbook.seed=1`), but thread timing is not.
 - In the `common` job only the common tests run. In an example's job only that example's tests run, so it shows what that example's tests catch.
 
+## Nightly acceptance (x86-64 and ARM)
+
+The `Acceptance` workflow (`.github/workflows/acceptance.yml`) checks the whole handbook on `ubuntu-latest` and `ubuntu-24.04-arm`. It is scheduled every night and can be started by hand (`gh workflow run acceptance.yml`). It never runs on a pull request and is not a required check.
+
+| Check | Passes when |
+|---|---|
+| Clean `./mvnw verify` | it passes within 10 minutes |
+| `RunAll` | every demo passes |
+| Each demo alone | it exits 0 in under 10 s |
+| Full test suite, 20 seeds | every run passes (seed number N is `1000003 * N`) |
+
+The `Acceptance summary` job shows one table and names every failing check with its machine and seed. Logs of failed checks are in the `acceptance-*` artifacts; a check that hangs is stopped and recorded too. To replay a seed: `./mvnw test -Dhandbook.seed=SEED`. An intermittent failure is a bug; the same seed does not fix the thread timing, so it may take several runs. ARM has a weaker memory model than x86-64, so a failure only there is a strong hint of a missing memory-ordering guarantee.
+
 ## When a nightly run is skipped
 
-A scheduled run does nothing if no code changed. Its `Gate` job (`scripts/nightly_gate.py`) finds the last run on `main` that really did the work and ended in success or failure; a skipped or cancelled run does not count, and neither does a run that broke before every result was in. It runs again only if `src/`, `pom.xml`, `.mvn/`, `mvnw`, the workflow or a script it uses differs from that commit. A change to docs alone is skipped. If there is no such run, or the lookup fails, it runs. The job summary says why it ran or skipped. A run you start by hand is never skipped.
+A scheduled run does nothing if no code changed. Its `Gate` job (`scripts/nightly_gate.py`) finds the last run on `main` that really did the work and ended in success or failure; a skipped or cancelled run does not count, and neither does a run that broke before every result was in. It runs again only if `src/`, `pom.xml`, `.mvn/`, `mvnw`, the workflow or a script it uses (for `Acceptance` also `checkstyle-suppressions.xml`) differs from that commit. A change to docs alone is skipped. If there is no such run, or the lookup fails, it runs. The job summary says why it ran or skipped. A run you start by hand is never skipped.
 
 So a failing night is not repeated until something changes. Note also that GitHub turns scheduled workflows off after 60 days without any repository activity.
 

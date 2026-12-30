@@ -1,15 +1,20 @@
 """Tests for the scripts, and the guides' code excerpts. Run: python3 -m unittest discover scripts/tests"""
 import io
+import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_guides  # noqa: E402
 import coverage_check  # noqa: E402
 import mutation_summary  # noqa: E402
+import nightly_gate  # noqa: E402
 import select_tests  # noqa: E402
 
 
@@ -245,6 +250,62 @@ class MutationSummaryTest(unittest.TestCase):
         self.assertIn("no mutants reported for unit structures", out)
         self.assertNotIn("for unit common", out)
         self.assertEqual(1, self.run_main(str(tree({"a/mutations.xml": "<mutations>"})))[0])
+
+
+class NightlyGateTest(unittest.TestCase):
+    PATHS = ["src/", "pom.xml"]
+
+    @staticmethod
+    def shell(runs, changed=""):
+        """runs: (id, conclusion, marker job conclusion, sha), newest first."""
+        def sh(args):
+            if args[0] == "git":
+                return changed
+            url = args[2]
+            if "/workflows/" in url:
+                return json.dumps({"workflow_runs": [
+                    {"id": i, "conclusion": c, "head_sha": sha} for i, c, _, sha in runs]})
+            job = next(m for i, _, m, _ in runs if f"/runs/{i}/jobs" in url)
+            return json.dumps({"jobs": [{"name": "Summary", "conclusion": job}]})
+        return sh
+
+    def decide(self, sh, event="schedule"):
+        return nightly_gate.decide(event, "o/r", "w.yml", "Summary", "9", self.PATHS, sh)
+
+    def test_manual_runs_are_never_skipped(self):
+        self.assertTrue(self.decide(None, "workflow_dispatch")[0])
+
+    def test_skips_docs_only_and_runs_on_code(self):
+        runs = [(1, "success", "success", "a" * 40)]
+        run, reason = self.decide(self.shell(runs, "docs/testing.md\0pom.xml.bak\0"))
+        self.assertFalse(run, reason)
+        for changed in ("src/main/java/A.java\0", "README.md\0pom.xml\0"):
+            self.assertTrue(self.decide(self.shell(runs, changed))[0], changed)
+
+    def test_skipped_cancelled_and_current_runs_do_not_count_as_tested(self):
+        runs = [(9, "success", "success", "9" * 40), (3, "success", "skipped", "3" * 40),
+                (2, "cancelled", "success", "2" * 40), (1, "failure", "failure", "1" * 40)]
+        self.assertEqual(
+            "1" * 40, nightly_gate.last_tested("o/r", "w.yml", "Summary", "9", self.shell(runs)))
+
+    def test_runs_when_there_is_no_earlier_run_or_the_lookup_fails(self):
+        self.assertTrue(self.decide(self.shell([(1, "success", "skipped", "1" * 40)]))[0])
+
+        def broken(args):
+            raise subprocess.CalledProcessError(1, args)
+
+        run, reason = self.decide(broken)
+        self.assertTrue(run)
+        self.assertIn("could not compare", reason)
+
+    def test_writes_the_output_and_the_reason(self):
+        root = Path(tempfile.mkdtemp())
+        env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_OUTPUT": str(root / "out"),
+               "GITHUB_STEP_SUMMARY": str(root / "sum")}
+        with mock.patch.dict(os.environ, env), redirect_stdout(io.StringIO()):
+            self.assertEqual(0, nightly_gate.main(["--workflow", "w", "--marker", "m", "src/"]))
+        self.assertEqual("run=true\n", (root / "out").read_text())
+        self.assertIn("**Running:**", (root / "sum").read_text())
 
 if __name__ == "__main__":
     unittest.main()

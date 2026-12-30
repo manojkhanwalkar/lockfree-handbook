@@ -53,7 +53,7 @@ The branch must also be up to date with `main`, and the history is linear. The r
 
 Coverage says a line ran. Mutation testing asks whether a test would notice if the line were wrong. [PIT](https://pitest.org) changes the compiled code a little (flips a comparison, removes a call, changes a return value) and runs the tests that cover it. If a test fails, the mutant is **killed**. If all pass, it **survived**.
 
-The `Nightly mutation` workflow (`.github/workflows/mutation.yml`) does this for `common`, `common.structures` and each example, one job each. It runs every night and on demand (`gh workflow run mutation.yml`). It never runs on a pull request and is not a required check. PIT is in the `mutation` Maven profile, so the normal build does not load it.
+The `Nightly mutation` workflow (`.github/workflows/mutation.yml`) does this for `common`, `common.structures` and each example, one job each. It is scheduled every night and can be started by hand (`gh workflow run mutation.yml`); see [when a nightly run is skipped](#when-a-nightly-run-is-skipped). It never runs on a pull request and is not a required check. PIT is in the `mutation` Maven profile, so the normal build does not load it.
 
 On your machine:
 
@@ -83,6 +83,12 @@ There is no threshold: survivors never fail the run. The run does fail, loudly, 
 - A survivor in a retry loop or a backoff is often harmless: the change makes the code slower, not wrong.
 - The tests race real threads, so a few mutants can be killed one night and survive the next. The seed is fixed (`-Dhandbook.seed=1`), but thread timing is not.
 - In the `common` job only the common tests run. In an example's job only that example's tests run, so it shows what that example's tests catch.
+
+## When a nightly run is skipped
+
+A scheduled run does nothing if no code changed. Its `Gate` job (`scripts/nightly_gate.py`) finds the last run on `main` that really did the work and ended in success or failure; a skipped or cancelled run does not count. It runs again only if `src/`, `pom.xml`, `.mvn/`, `mvnw`, the workflow or a script it uses differs from that commit. A change to docs alone is skipped. If there is no such run, or the lookup fails, it runs. The job summary says why it ran or skipped. A run you start by hand is never skipped.
+
+So a failing night is not repeated until something changes. Note also that GitHub turns scheduled workflows off after 60 days without any repository activity.
 
 ## Fast loop for agents
 

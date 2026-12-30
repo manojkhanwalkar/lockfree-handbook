@@ -1,5 +1,5 @@
 # Nightly mutation testing with PIT: does a test fail when the code is wrong? Report only. It runs on
-# a schedule and by hand, never on a pull request, so it is not and cannot be a required check, and
+# a schedule (only when code changed since the last run) and by hand, never on a pull request, so it is not and cannot be a required check, and
 # surviving mutants do not fail it. It does fail when a report cannot be trusted (no mutants, or the
 # tests did not run). How to run and read it: docs/testing.md.
 # Actions are pinned to commit SHAs (tag in the trailing comment). Dependabot keeps them current.
@@ -9,8 +9,6 @@ on:
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
-  push:
-    branches: [ci/nightly-mutation] # TEMPORARY trial trigger, removed before merge
 
 permissions:
   contents: read
@@ -23,8 +21,34 @@ env:
   JAVA_VERSION: "26"
 
 jobs:
+  # A scheduled run is skipped when nothing that can change the result differs from the last run that
+  # did the work. A manual run always runs.
+  gate:
+    name: Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          python3 scripts/nightly_gate.py --workflow mutation.yml --marker Summary
+          src/ pom.xml .mvn/ mvnw .github/workflows/mutation.yml scripts/mutation.sh
+          scripts/mutation_summary.py scripts/nightly_gate.py
+
   plan:
     name: Plan
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

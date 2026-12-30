@@ -160,7 +160,8 @@ public final class Transaction {
   }
 
   /**
-   * False only in the teaching variant that skips the status re-check after each open.
+   * False only in the teaching variant that skips the status re-checks of open: before asking the
+   * manager and after taking ownership.
    *
    * @return whether to re-check the status
    */

@@ -12,9 +12,10 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
  * finishes the last one schedules {@code onChildrenDone} (the <em>continuation</em>), which runs as
  * a unit of its own, possibly on another worker. A task with no children has no continuation.
  *
- * <p>A task object is single use: it can be forked (or invoked) once. Results written by a child
- * are visible to the parent's continuation, because the last child's decrement of the parent's
- * counter, and the deque hand-over of the continuation, are ordered volatile operations.
+ * <p>A task object is single use: it can be forked (or invoked) once; only a fork that threw
+ * because the deque was full gives it back unused. Results written by a child are visible to the
+ * parent's continuation, because the last child's decrement of the parent's counter, and the deque
+ * hand-over of the continuation, are ordered volatile operations.
  */
 public abstract class Task {
   /** What a running task may do: fork children. Valid only during {@link Task#compute}. */
@@ -46,8 +47,8 @@ public abstract class Task {
 
   /**
    * The task that forked this one, or null for a root. Set once, before the task becomes visible to
-   * another thread (fork or invoke), then read-only, so plain fields are safe: the deque push that
-   * publishes the task orders them.
+   * another thread (fork or invoke), then read-only, so a plain field is safe: the deque push that
+   * publishes the task orders it. (A fork whose push failed resets it; nobody saw the task then.)
    */
   Task parent;
 

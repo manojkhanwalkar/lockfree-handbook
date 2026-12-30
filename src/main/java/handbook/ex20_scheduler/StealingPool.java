@@ -269,10 +269,11 @@ public final class StealingPool implements AutoCloseable {
   }
 
   /**
-   * Returns each worker's counters: units (task bodies and continuations) run and units stolen. The
-   * numbers are exact once {@link #invoke} has returned and nothing else runs; while work is
-   * running they are approximate (plain fields, each written by one worker). The lost-steal count
-   * is atomic, because a thief that lost a race may count it after the run ended.
+   * Returns each worker's counters: units (task bodies and continuations) handled and units stolen.
+   * A unit skipped because its run had already failed counts as handled. The numbers are exact once
+   * {@link #invoke} has returned and nothing else runs; while work is running they are approximate
+   * (plain fields, each written by one worker). The lost-steal count is atomic, because a thief
+   * that lost a race may count it after the run ended.
    *
    * <p>Progress: wait-free (plain reads, no loop over anything but the worker array). No
    * linearization point: a diagnostic, not part of the pool's contract.
@@ -570,8 +571,9 @@ public final class StealingPool implements AutoCloseable {
         // because the parent's body still holds its own part of both.
         run.detector.afterFinished();
         parent.pending.decrementAndGet();
-        child.run = null;
+        // The run last: once it is null another thread may claim the child and set its parent.
         child.parent = null;
+        child.run = null;
         throw failed;
       }
     }

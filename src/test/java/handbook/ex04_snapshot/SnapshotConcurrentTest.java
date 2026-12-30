@@ -146,7 +146,7 @@ class SnapshotConcurrentTest {
           n,
           TIMEOUT,
           id -> {
-            Random random = new Random(seed * 31 + id);
+            Random random = Config.random(seed * 31, id);
             for (int i = 0; i < 5; i++) {
               if (random.nextBoolean()) {
                 // Unique per (thread, call), so every update is distinguishable in the history.

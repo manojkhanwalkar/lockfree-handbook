@@ -52,6 +52,7 @@ Node<T> below = seen.next;
 hook.at("pop.afterReadNext");
 if (top.compareAndSet(seen, below, stamp[0], stamp[0] + 1)) {
   T value = seen.value;
+  seen.value = null; // only the CAS winner owns seen; stale readers read value after a win
   pool.add(seen);
   return value;
 }

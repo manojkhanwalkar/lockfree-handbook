@@ -87,6 +87,7 @@ Node<T> curr = head.next.getReference();
 while (curr != null && curr.key.compareTo(item) < 0) {
   curr = curr.next.getReference();
 }
+...
 return curr != null && curr.key.compareTo(item) == 0 && !curr.next.isMarked();
 ```
 

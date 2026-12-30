@@ -27,8 +27,9 @@ import java.util.concurrent.atomic.AtomicLongArray;
  * <p>Why two: a node a reader can still reach was unlinked after the reader's pin became visible,
  * at a moment when the global epoch was some {@code g}, so its tag is at least {@code g} and it may
  * be recycled only at epoch {@code g + 2} or later. While the reader stays pinned the epoch cannot
- * get there: it can advance from {@code g} to {@code g + 1} (if the reader's cell equals {@code
- * g}), but not further, because the cell then differs from the current epoch.
+ * get there. It can reach {@code g + 1}: because the reader's cell equals {@code g}, or because an
+ * advance had already read the cell before the pin. An advance to {@code g + 2} must read the cell
+ * after that, finds a value of at most {@code g}, and gives up.
  *
  * <p>Memory: <strong>not bounded by the algorithm</strong>. One thread that stays pinned stops the
  * epoch, so nothing retired after that is ever recycled and the retired lists grow. Each thread's
@@ -48,7 +49,8 @@ public class EpochDomain<N> {
   @FunctionalInterface
   public interface Recycler<N> {
     /**
-     * Takes back a node.
+     * Takes back a node. It must not throw: a collect that is cut short has already recycled nodes
+     * whose place on the list it did not record.
      *
      * @param me the id of the thread whose collect found the node reclaimable
      * @param node the node, now safe to overwrite and reuse
@@ -206,8 +208,8 @@ public class EpochDomain<N> {
    * tag {@code epoch() read now}; every {@code batch} retires the caller tries to advance the epoch
    * and collects.
    *
-   * <p>Progress: wait-free, a bounded number of steps: an append (amortised constant, doubling the
-   * array up to {@code limit}), and every {@code batch}th call one {@link #tryAdvance} and one
+   * <p>Progress: wait-free, a bounded number of steps: an append (which may first compact the list or
+   * double its array, copying at most {@code limit} entries), and every {@code batch}th call one {@link #tryAdvance} and one
    * {@link #collect}, each bounded by {@code threads} and {@code limit} steps, independent of other
    * threads, provided the {@link Recycler} is wait-free. Linearization point: none; retiring is
    * thread-private.

@@ -8,9 +8,12 @@ import handbook.common.History.Call;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.Test;
 
 class LinCheckerTest {
@@ -161,4 +164,39 @@ class LinCheckerTest {
         IllegalArgumentException.class,
         () -> LinChecker.stress(1, 5, 5, "x", () -> op -> null, LinCheckerTest::nextOp, QUEUE));
   }
+
+  @Test
+  void stressMixesTheFirstOperationsOfTheThreads() {
+    // Four threads that all begin with the same kind of call never test an enqueue racing a dequeue
+    // on a fresh structure. Independent streams make all four alike in about 1 history in 8.
+    List<Map<Thread, Boolean>> firstOps = new ArrayList<>();
+    LinChecker.stress(
+        400,
+        4,
+        5,
+        "lin.first",
+        () -> {
+          Map<Thread, Boolean> firstIsEnq = new ConcurrentHashMap<>();
+          firstOps.add(firstIsEnq);
+          return op -> firstIsEnq.putIfAbsent(Thread.currentThread(), op instanceof Enq);
+        },
+        LinCheckerTest::nextOp,
+        ANYTHING);
+    long alike = firstOps.stream().filter(m -> new HashSet<>(m.values()).size() == 1).count();
+    assertTrue(alike < 200, alike + " of 400 histories began with four calls of one kind");
+  }
+
+  /** A model that allows every result. */
+  private static final LinChecker.Model<Integer> ANYTHING =
+      new LinChecker.Model<>() {
+        @Override
+        public Integer init() {
+          return 0;
+        }
+
+        @Override
+        public Optional<Integer> step(Integer state, Object op, Object result) {
+          return Optional.of(state);
+        }
+      };
 }

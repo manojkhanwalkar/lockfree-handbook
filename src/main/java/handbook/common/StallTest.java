@@ -109,8 +109,10 @@ public final class StallTest {
    * for a blocking structure cannot fail the freeze on a loaded machine.
    *
    * @param freezeTimeout how long the victims get to reach the hook point
-   * @param timeout how long the others get, and how long each frozen thread gets to join
+   * @param timeout how long the others get; each released victim gets the longer of the two waits
    * @return as for the shorter overload
+   * @throws AssertionError if a victim never reaches the point, fails, or does not finish after its
+   *     release, or if one of the others fails
    */
   public static boolean othersFinish(
       Gate gate,
@@ -164,10 +166,18 @@ public final class StallTest {
     } finally {
       // Always unfreeze, even on failure, so no thread outlives the test.
       gate.release();
-      joinAll(frozenThreads, timeout);
+      // The longer of the two waits: a short timeout meant for a blocking structure must not make a
+      // released victim look stuck on a loaded machine.
+      joinAll(frozenThreads, freezeTimeout.compareTo(timeout) > 0 ? freezeTimeout : timeout);
     }
     if (victimFailure.get() != null) {
       throw new AssertionError("victim failed: " + victimFailure.get(), victimFailure.get());
+    }
+    for (Thread t : frozenThreads) {
+      if (t.isAlive()) {
+        // Released but still running: the structure lost the thaw, which is a defect of its own.
+        throw new AssertionError(t.getName() + " did not finish after it was released");
+      }
     }
     return finished;
   }

@@ -42,7 +42,8 @@ public class HazardDomain<N> {
   @FunctionalInterface
   public interface Recycler<N> {
     /**
-     * Takes back a node.
+     * Takes back a node. It must not throw: a scan that is cut short leaves the nodes it already
+     * recycled on the list, and the next scan would recycle them a second time.
      *
      * @param me the id of the thread whose scan found the node unprotected
      * @param node the node, now safe to overwrite and reuse

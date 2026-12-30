@@ -144,7 +144,7 @@ public final class Demo {
           4,
           LIMIT,
           id -> {
-            Random random = new Random(base + id);
+            Random random = Config.random(base, id);
             for (int c = 0; c < 4; c++) {
               if (random.nextBoolean()) {
                 int v = id * 10 + c + 1;

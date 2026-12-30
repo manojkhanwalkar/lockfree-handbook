@@ -84,7 +84,7 @@ class NetworkCounterTest {
                   threads,
                   LIMIT,
                   id -> {
-                    Random random = new Random(seed * 31 + id);
+                    Random random = Config.random(seed * 31, id);
                     for (int i = 0; i < per; i++) {
                       long t = c.next(random.nextInt(w));
                       assertTrue(t >= 0 && t < total, "ticket out of range: " + t);

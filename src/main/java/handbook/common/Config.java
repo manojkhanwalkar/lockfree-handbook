@@ -44,6 +44,29 @@ public final class Config {
    * @param label names the use site; the same label always gives the same stream for one seed
    */
   public static Random random(String label) {
-    return new Random(seed() * 31 + label.hashCode());
+    return new Random(mix(seed() * 31 + label.hashCode()));
+  }
+
+  /**
+   * Returns the random generator of one thread of a run: each {@code thread} of the same {@code
+   * seed} gets its own reproducible stream, unrelated to its neighbours'.
+   *
+   * @param seed the run's seed, itself derived from {@link #seed()} so that a run can be replayed
+   * @param thread the thread's index
+   */
+  public static Random random(long seed, int thread) {
+    return new Random(mix(seed + thread));
+  }
+
+  /**
+   * Scrambles a seed so that neighbouring seeds give unrelated streams (the finaliser of {@code
+   * SplittableRandom}). Without it {@code new Random(s)} and {@code new Random(s + 1)} start almost
+   * alike: their first {@code nextBoolean()} is nearly always the same, so "random" threads would
+   * all begin with the same kind of operation.
+   */
+  private static long mix(long z) {
+    z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+    z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+    return z ^ (z >>> 31);
   }
 }

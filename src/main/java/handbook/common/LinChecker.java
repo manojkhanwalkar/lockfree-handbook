@@ -125,7 +125,7 @@ public final class LinChecker {
           threads,
           Duration.ofSeconds(30),
           id -> {
-            Random random = new Random(seed + id);
+            Random random = Config.random(seed, id);
             for (int c = 0; c < callsPerThread; c++) {
               Object op = nextOp.apply(random);
               history.record(id, op, () -> object.apply(op));

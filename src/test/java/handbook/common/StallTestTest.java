@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -196,5 +197,27 @@ class StallTestTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> StallTest.othersFinish(gate, 1, id -> {}, 1, id -> {}, TIMEOUT));
+  }
+
+  @Test
+  void victimThatHangsAfterItsReleaseIsReported() {
+    StallTest.Gate gate = new StallTest.Gate("v", 1);
+    CountDownLatch never = new CountDownLatch(1);
+    AssertionError e =
+        assertThrows(
+            AssertionError.class,
+            () ->
+                StallTest.othersFinish(
+                    gate,
+                    1,
+                    id -> {
+                      gate.at("v");
+                      never.await(); // the others are fine, but the thawed victim never returns
+                    },
+                    1,
+                    id -> {},
+                    Duration.ofMillis(300)));
+    never.countDown();
+    assertTrue(e.getMessage().contains("did not finish after it was released"), e.getMessage());
   }
 }

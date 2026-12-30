@@ -112,7 +112,7 @@ class MrmwRegisterTest {
           4,
           LIMIT,
           id -> {
-            Random random = new Random(base * 31 + id);
+            Random random = Config.random(base * 31, id);
             for (int c = 0; c < 5; c++) {
               if (random.nextBoolean()) {
                 int v = id * 10 + c + 1; // distinct across calls, so a wrong value shows up

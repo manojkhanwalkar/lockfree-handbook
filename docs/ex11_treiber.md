@@ -59,7 +59,7 @@ while (true) {
   if (top.compareAndSet(seen, below)) {
     return seen.value;
   }
-  // CAS failed: back off and retry (same lazy Backoff as push)
+  // ... the CAS failed: back off and retry (same lazy Backoff as push)
 }
 ```
 

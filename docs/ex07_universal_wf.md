@@ -42,7 +42,7 @@ while (mine.seq == 0) {
   Node<S, R> before = head.get(mySlot);
   // HELPING: the position being filled is before.seq + 1; its owner is that number mod n.
   ...
-  Node<S, R> owner = announce.get(slot((before.seq + 1) % count));
+  Node<S, R> owner = announce.get(slot((int) ((before.seq + 1) % count)));
   Node<S, R> prefer = owner.seq == 0 ? owner : mine;
   // LINEARIZATION POINT: the node chosen here (whoever proposed it) becomes the successor.
   Node<S, R> after = before.consensus.decide(prefer);

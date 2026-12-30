@@ -206,7 +206,9 @@ public final class HazardStack {
   }
 
   /**
-   * Returns how many nodes were ever allocated; reuse keeps this near the peak stack size.
+   * Returns how many nodes were ever allocated. Reuse keeps this near the peak stack size when every
+   * thread both pushes and pops. A recycled node goes to the thread that popped it, so a thread that
+   * only pushes finds its free list empty and allocates every time.
    *
    * @return the number of allocations so far
    */

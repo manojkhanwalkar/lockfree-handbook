@@ -117,7 +117,13 @@ final class Schedule {
     return new Outcome(rival, result.get(), drained, hookCalls, stack.nodesAllocated());
   }
 
-  /** Waits up to {@code timeout} for a thread to freeze at the gate. */
+  /**
+   * Waits up to {@code timeout} for a thread to freeze at the gate.
+   *
+   * @param gate the gate to watch
+   * @param timeout the longest to wait
+   * @return true if the gate's threads arrived in time
+   */
   static boolean awaitFrozen(StallTest.Gate gate, Duration timeout) {
     try {
       return gate.awaitFrozen(timeout);
@@ -141,7 +147,12 @@ final class Schedule {
     }
   }
 
-  /** Waits up to {@code millis} for {@code thread} to end; throws if it is still alive. */
+  /**
+   * Waits up to {@code millis} for {@code thread} to end; throws if it is still alive.
+   *
+   * @param thread the thread to wait for
+   * @param millis the longest to wait, in milliseconds
+   */
   static void join(Thread thread, long millis) {
     try {
       thread.join(millis);

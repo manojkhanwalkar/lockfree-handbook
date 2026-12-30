@@ -32,7 +32,11 @@ final class ForcedCollision<T> implements Hook {
     this.next = next;
   }
 
-  /** Binds the stack that the rival value is pushed to. */
+  /**
+   * Binds the stack that the rival value is pushed to.
+   *
+   * @param target the stack under test; set it before any thread calls {@link #arm()}
+   */
   void bind(EliminationStack<T> target) {
     stack.set(target);
   }
@@ -42,7 +46,13 @@ final class ForcedCollision<T> implements Hook {
     armed.set(true);
   }
 
-  /** Waits until {@code count} threads have started waiting in the array. */
+  /**
+   * Waits until {@code count} threads have started waiting in the array.
+   *
+   * @param count the number of waits to see, counted since this hook was created
+   * @param timeout the longest to wait
+   * @return false if the timeout passed first
+   */
   boolean awaitWaiting(int count, Duration timeout) {
     long end = System.nanoTime() + timeout.toNanos();
     while (waiting.get() < count) {
@@ -74,6 +84,12 @@ final class ForcedCollision<T> implements Hook {
     private final Thread thread;
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
 
+    /**
+     * Starts a daemon thread that runs {@code body}.
+     *
+     * @param name the thread's name, used in failure messages
+     * @param body what the thread runs
+     */
     Task(String name, Runnable body) {
       thread =
           new Thread(
@@ -89,7 +105,11 @@ final class ForcedCollision<T> implements Hook {
       thread.start();
     }
 
-    /** Waits up to {@code timeout}; fails if the thread is still alive or it threw. */
+    /**
+     * Waits up to {@code timeout}; fails if the thread is still alive or it threw.
+     *
+     * @param timeout the longest to wait
+     */
     void await(Duration timeout) {
       try {
         thread.join(timeout.toMillis());

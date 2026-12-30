@@ -24,7 +24,12 @@ import java.util.Objects;
  */
 public final class StablePair {
 
-  /** A consistent view of both fields. */
+  /**
+   * A consistent view of both fields.
+   *
+   * @param first the value of the first field
+   * @param second the value of the second field
+   */
   public record Pair(long first, long second) {}
 
   /** An immutable cell: the value and the version of the write that stored it. */

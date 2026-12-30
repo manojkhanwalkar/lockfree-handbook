@@ -50,12 +50,22 @@ public final class Backoff {
     }
   }
 
-  /** The limit after {@code limit}: doubled in long, so that it cannot overflow, up to the cap. */
+  /**
+   * The limit after {@code limit}: doubled in long, so that it cannot overflow, up to the cap.
+   *
+   * @param limit the current limit, in spin iterations
+   * @param maxSpins the cap on the limit
+   * @return the new limit
+   */
   static int next(int limit, int maxSpins) {
     return (int) Math.min(maxSpins, 2L * limit);
   }
 
-  /** Returns the current limit; useful in tests. */
+  /**
+   * Returns the current limit; useful in tests.
+   *
+   * @return the current limit, in spin iterations
+   */
   public int limit() {
     return limit;
   }

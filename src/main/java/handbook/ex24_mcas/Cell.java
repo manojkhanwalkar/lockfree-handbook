@@ -37,12 +37,20 @@ public final class Cell<T> {
     this.slot = new AtomicReference<>(initial);
   }
 
-  /** Returns this cell's unique id, the sort key for {@link MultiCas#compareAndSet}. */
+  /**
+   * Returns this cell's unique id, the sort key for {@link MultiCas#compareAndSet}.
+   *
+   * @return the id
+   */
   public long id() {
     return id;
   }
 
-  /** True if the slot holds a caller's value, not a descriptor left behind; used by tests. */
+  /**
+   * True if the slot holds a caller's value, not a descriptor left behind; used by tests.
+   *
+   * @return false while a {@code Descriptor} or an {@code Install} sits in the slot
+   */
   boolean holdsPlainValue() {
     Object seen = slot.get();
     return !(seen instanceof Descriptor) && !(seen instanceof Install);

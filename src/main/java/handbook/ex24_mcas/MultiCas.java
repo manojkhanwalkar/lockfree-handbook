@@ -257,6 +257,7 @@ public class MultiCas {
    * Puts the {@code Install} in the cell if it still holds the expected reference, then completes
    * it. Overridden only by the broken variant that skips the conditional install.
    *
+   * @param a the placement attempt, which names the cell and the expected reference
    * @return true if this thread's CAS placed the attempt
    */
   boolean place(Install a) {
@@ -289,6 +290,7 @@ public class MultiCas {
    *
    * @param given the entries in the caller's order
    * @param byId the same entries sorted by cell id
+   * @return the entries in the order to install them
    */
   Update<?>[] installOrder(Update<?>[] given, Update<?>[] byId) {
     return byId;

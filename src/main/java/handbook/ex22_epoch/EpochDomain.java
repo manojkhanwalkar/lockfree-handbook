@@ -45,7 +45,11 @@ import java.util.concurrent.atomic.AtomicLongArray;
  * @param <N> the node type
  */
 public class EpochDomain<N> {
-  /** Receives a node that no thread can still be using, so the owner may reuse it. */
+  /**
+   * Receives a node that no thread can still be using, so the owner may reuse it.
+   *
+   * @param <N> the node type
+   */
   @FunctionalInterface
   public interface Recycler<N> {
     /**
@@ -198,6 +202,9 @@ public class EpochDomain<N> {
   /**
    * The epoch a node retired by {@code me} right now is tagged with: a fresh read of the global
    * epoch. Overridden only by the broken domain.
+   *
+   * @param me the retiring thread's id; not used here
+   * @return the current global epoch
    */
   long tagFor(int me) {
     return global.get();

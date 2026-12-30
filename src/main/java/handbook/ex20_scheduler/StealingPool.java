@@ -58,6 +58,12 @@ public final class StealingPool implements AutoCloseable {
   /**
    * Per-worker counters; exact when the pool is quiescent, approximate while it runs. {@code
    * stealsAborted} counts steal attempts that lost a race for the same item.
+   *
+   * @param worker the worker's index, from 0
+   * @param unitsRun task bodies and continuations the worker took, including those skipped after a
+   *     failure
+   * @param unitsStolen how many units it stole from other workers
+   * @param stealsAborted how many of its steal attempts lost a race
    */
   public record WorkerStats(int worker, long unitsRun, long unitsStolen, long stealsAborted) {}
 
@@ -83,10 +89,17 @@ public final class StealingPool implements AutoCloseable {
 
   /** The state of one {@link #invoke}: its termination count, first failure and waiting caller. */
   static final class Run {
+    /** Counts the run's unfinished units; the run is over when it reaches zero. */
     final TerminationDetector detector = new TerminationDetector();
+
+    /** The first failure of the run, or null while nothing failed. */
     final AtomicReference<Throwable> failure = new AtomicReference<>();
 
-    /** Records the first failure; later ones are dropped. */
+    /**
+     * Records the first failure; later ones are dropped.
+     *
+     * @param t what a task or the caller failed with
+     */
     void fail(Throwable t) {
       failure.compareAndSet(null, t);
     }
@@ -134,6 +147,13 @@ public final class StealingPool implements AutoCloseable {
    * {@code pool.finish.beforePush} (the continuation is counted, not yet pushed; a throwing hook
    * stands for a failing push) and {@code pool.invoke.beforeClaim} (a root is about to be attached
    * to its run).
+   *
+   * @param workerCount the number of worker threads, at least 1
+   * @param maxQueuedPerWorker the most tasks one worker's deque may hold; a power of two, at least
+   *     2
+   * @param hook the pause points
+   * @param brokenOrder true releases a unit before counting the one it caused; for teaching only
+   * @param inboxLimit the most invocations that may wait to be picked up
    */
   StealingPool(
       int workerCount, int maxQueuedPerWorker, Hook hook, boolean brokenOrder, int inboxLimit) {
@@ -267,12 +287,20 @@ public final class StealingPool implements AutoCloseable {
     return result;
   }
 
-  /** Returns how many 1 ms sleeps waiting callers made (for tests). */
+  /**
+   * Returns how many 1 ms sleeps waiting callers made (for tests).
+   *
+   * @return the total over all {@link #invoke} calls on this pool
+   */
   long callerSleeps() {
     return callerSleeps.get();
   }
 
-  /** Returns how many 1 ms idle sleeps the workers made in total (for tests). */
+  /**
+   * Returns how many 1 ms idle sleeps the workers made in total (for tests).
+   *
+   * @return the sum over all workers
+   */
   long idleSleeps() {
     long sum = 0;
     for (Worker w : workers) {
@@ -281,7 +309,11 @@ public final class StealingPool implements AutoCloseable {
     return sum;
   }
 
-  /** Returns the number of workers. Wait-free, a constant; it has no linearization point. */
+  /**
+   * Returns the number of workers. Wait-free, a constant; it has no linearization point.
+   *
+   * @return the worker count given at construction
+   */
   public int workerCount() {
     return workers.length;
   }

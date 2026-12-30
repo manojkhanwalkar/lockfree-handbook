@@ -67,6 +67,8 @@ public final class NetworkCounter {
    * Returns the network width.
    *
    * <p>Progress: wait-free. Linearization point: the read of the final field {@code width}.
+   *
+   * @return the number of wires, as given at construction
    */
   public int width() {
     return width;

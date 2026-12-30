@@ -13,6 +13,14 @@ final class Bank {
   private final List<TxObject<Cell>> accounts = new ArrayList<>();
   private final long total;
 
+  /**
+   * Opens the accounts.
+   *
+   * @param stm runs every transaction
+   * @param count the number of accounts, at least 2
+   * @param each the starting balance of each account
+   * @throws IllegalArgumentException if {@code count} is less than 2
+   */
   Bank(Atomically stm, int count, long each) {
     if (count < 2) {
       throw new IllegalArgumentException("need at least two accounts: " + count);
@@ -24,11 +32,21 @@ final class Bank {
     this.total = count * each;
   }
 
-  /** The sum every audit must see. */
+  /**
+   * The sum every audit must see.
+   *
+   * @return the total of all starting balances
+   */
   long total() {
     return total;
   }
 
+  /**
+   * Returns one account.
+   *
+   * @param index from 0 to the number of accounts minus 1
+   * @return the transactional object holding that balance
+   */
   TxObject<Cell> account(int index) {
     return accounts.get(index);
   }
@@ -37,6 +55,10 @@ final class Bank {
    * Moves {@code amount} between two different accounts in one transaction. Accounts are opened in
    * index order whatever the direction, so two transfers on the same pair meet at the lower one
    * first and conflict early instead of each holding one account the other needs.
+   *
+   * @param from the index of the account that pays
+   * @param to the index of the account that receives
+   * @param amount how much to move; balances may go negative
    */
   void transfer(int from, int to, long amount) {
     if (from == to) {
@@ -74,7 +96,11 @@ final class Bank {
     });
   }
 
-  /** The sum of the committed balances, read without a transaction; exact only when idle. */
+  /**
+   * The sum of the committed balances, read without a transaction; exact only when idle.
+   *
+   * @return the sum of all accounts
+   */
   long committedTotal() {
     long sum = 0;
     for (TxObject<Cell> account : accounts) {

@@ -38,7 +38,11 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * @param <N> the node type; nodes are compared by identity
  */
 public class HazardDomain<N> {
-  /** Receives a node that no thread can still be using, so the owner may reuse it. */
+  /**
+   * Receives a node that no thread can still be using, so the owner may reuse it.
+   *
+   * @param <N> the node type
+   */
   @FunctionalInterface
   public interface Recycler<N> {
     /**
@@ -150,6 +154,11 @@ public class HazardDomain<N> {
    * Publishes {@code node} in a hazard slot with volatile (sequentially consistent) semantics. The
    * store must become visible before the caller's next read of the source pointer; that ordering is
    * what makes the re-read in {@link #protect} meaningful.
+   *
+   * @param me the calling thread's id
+   * @param slot the slot to write, from 0 to {@code slotsPerThread - 1}
+   * @param node the node to protect
+   * @throws IllegalArgumentException if {@code me} or {@code slot} is out of range
    */
   void publish(int me, int slot, N node) {
     hazards.set(hazardIndex(me, slot), node);

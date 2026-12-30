@@ -19,6 +19,12 @@ final class Owner {
   /** The owning thread; set once by CAS from null, never changed afterwards. */
   private final AtomicReference<Thread> owner = new AtomicReference<>();
 
+  /**
+   * Creates a role that no thread owns yet.
+   *
+   * @param role the role's name, used in the error message
+   * @param enforce false turns the ownership check off
+   */
   Owner(String role, boolean enforce) {
     this.role = role;
     this.enforce = enforce;

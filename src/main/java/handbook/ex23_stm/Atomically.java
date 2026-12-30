@@ -30,6 +30,11 @@ public final class Atomically {
   public static final class ContentionException extends RuntimeException {
     private static final long serialVersionUID = 1L;
 
+    /**
+     * Creates the exception.
+     *
+     * @param attempts how many aborted attempts were made
+     */
     ContentionException(int attempts) {
       super("gave up after " + attempts + " aborted attempts");
     }
@@ -51,7 +56,12 @@ public final class Atomically {
     this(new Polite(), Hook.NONE, DEFAULT_MAX_ATTEMPTS);
   }
 
-  /** Creates an instance with {@code manager}, no hook and the default attempt bound. */
+  /**
+   * Creates an instance with {@code manager}, no hook and the default attempt bound.
+   *
+   * @param manager decides conflicts
+   * @throws NullPointerException if {@code manager} is null
+   */
   public Atomically(ContentionManager manager) {
     this(manager, Hook.NONE, DEFAULT_MAX_ATTEMPTS);
   }
@@ -72,6 +82,11 @@ public final class Atomically {
   /**
    * As above; {@code recheck} false is the teaching variant that omits the status re-check of open,
    * both the one before asking the manager (step 2) and the one after taking ownership (step 4).
+   *
+   * @param manager decides conflicts
+   * @param hook the pause points
+   * @param maxAttempts the most attempts one call makes, at least 1
+   * @param recheck false skips the status re-checks; for teaching only
    */
   Atomically(ContentionManager manager, Hook hook, int maxAttempts, boolean recheck) {
     this.manager = Objects.requireNonNull(manager, "manager");
@@ -97,6 +112,7 @@ public final class Atomically {
    * must not loop forever on that view.
    *
    * @param body the transaction; reads and writes shared state only through {@link TxObject#open}
+   * @param <T> the type of the body's result
    * @return what the committed attempt of {@code body} returned
    * @throws NullPointerException if {@code body} is null
    * @throws IllegalStateException if called from inside a transaction (no nesting)
@@ -132,17 +148,30 @@ public final class Atomically {
     throw new ContentionException(maxAttempts);
   }
 
-  /** Starts an attempt without running a body; tests drive transactions by hand with it. */
+  /**
+   * Starts an attempt without running a body; tests drive transactions by hand with it.
+   *
+   * @return a new active transaction; it is not the thread's current one
+   */
   Transaction begin() {
     return new Transaction(IDS.incrementAndGet(), manager, hook, recheck);
   }
 
-  /** Returns the number of committed transactions. */
+  /**
+   * Returns the number of committed transactions.
+   *
+   * @return how many {@link #run} calls on this instance committed
+   */
   public long commits() {
     return commits.sum();
   }
 
-  /** Returns the number of aborted attempts (retries). */
+  /**
+   * Returns the number of aborted attempts (retries).
+   *
+   * @return how many attempts of {@link #run} ended aborted; an attempt whose body threw another
+   *     exception is not counted
+   */
   public long aborts() {
     return aborts.sum();
   }

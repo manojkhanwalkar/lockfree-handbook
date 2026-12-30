@@ -14,8 +14,11 @@ import java.util.concurrent.atomic.AtomicReference;
 final class Descriptor {
   /** The three states of an operation. */
   enum Status {
+    /** Not decided yet; any thread may still help finish it. */
     UNDECIDED,
+    /** Every cell logically holds its new value. */
     SUCCEEDED,
+    /** The operation changes nothing. */
     FAILED
   }
 
@@ -28,6 +31,11 @@ final class Descriptor {
    */
   final AtomicReference<Status> status = new AtomicReference<>(Status.UNDECIDED);
 
+  /**
+   * Creates an undecided operation.
+   *
+   * @param entries the changes, already in installation order; the array is not copied
+   */
   Descriptor(Update<?>[] entries) {
     this.entries = entries;
   }

@@ -16,13 +16,23 @@ public final class Config {
 
   private Config() {}
 
-  /** Returns the number of worker threads examples and tests should use. */
+  /**
+   * Returns the number of worker threads examples and tests should use.
+   *
+   * @return {@code -Dhandbook.threads} if it is a positive number, else the number of processors
+   *     but at least 4
+   */
   public static int threads() {
     int configured = Integer.getInteger("handbook.threads", 0);
     return configured > 0 ? configured : Math.max(4, Runtime.getRuntime().availableProcessors());
   }
 
-  /** Returns the base seed, choosing and printing it on first use. */
+  /**
+   * Returns the base seed, choosing and printing it on first use.
+   *
+   * @return {@code -Dhandbook.seed} if set, else a random number; the same on every later call
+   * @throws NumberFormatException if {@code -Dhandbook.seed} is set but is not a {@code long}
+   */
   public static long seed() {
     synchronized (LOCK) {
       if (seed == null) {
@@ -42,6 +52,7 @@ public final class Config {
    * its own reproducible stream.
    *
    * @param label names the use site; the same label always gives the same stream for one seed
+   * @return a new generator, positioned at the start of that stream
    */
   public static Random random(String label) {
     return new Random(mix(seed() * 31 + label.hashCode()));
@@ -53,6 +64,7 @@ public final class Config {
    *
    * @param seed the run's seed, itself derived from {@link #seed()} so that a run can be replayed
    * @param thread the thread's index
+   * @return a new generator for that thread
    */
   public static Random random(long seed, int thread) {
     return new Random(mix(seed + thread));

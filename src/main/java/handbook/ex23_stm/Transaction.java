@@ -45,6 +45,14 @@ public final class Transaction {
    */
   private final AtomicReference<Status> status;
 
+  /**
+   * Creates an active transaction.
+   *
+   * @param id the attempt's number
+   * @param manager decides what to do when it meets another owner
+   * @param hook the pause points
+   * @param recheck false skips the status re-checks of open; for teaching only
+   */
   Transaction(long id, ContentionManager manager, Hook hook, boolean recheck) {
     this(id, manager, hook, recheck, Status.ACTIVE);
   }
@@ -58,11 +66,20 @@ public final class Transaction {
     this.status = new AtomicReference<>(initial);
   }
 
-  /** Returns the transaction whose body runs on the calling thread, or null outside one. */
+  /**
+   * Returns the transaction whose body runs on the calling thread, or null outside one.
+   *
+   * @return the current transaction, or null
+   */
   public static Transaction current() {
     return CURRENT.get();
   }
 
+  /**
+   * Returns the shared committed transaction named by every object's first locator.
+   *
+   * @return the genesis transaction, id 0
+   */
   static Transaction genesis() {
     return GENESIS;
   }
@@ -70,6 +87,8 @@ public final class Transaction {
   /**
    * Returns this attempt's number; ids come from one process-wide counter, so they are unique and a
    * smaller id started earlier.
+   *
+   * @return the attempt's number
    */
   public long id() {
     return id;
@@ -84,7 +103,11 @@ public final class Transaction {
     return status.get();
   }
 
-  /** Returns true while the transaction can still commit. Wait-free: one volatile read. */
+  /**
+   * Returns true while the transaction can still commit. Wait-free: one volatile read.
+   *
+   * @return false once it has committed or aborted
+   */
   public boolean isActive() {
     return status.get() == Status.ACTIVE;
   }
@@ -118,20 +141,40 @@ public final class Transaction {
     return status.compareAndSet(Status.ACTIVE, Status.COMMITTED);
   }
 
+  /**
+   * Returns the policy used when this transaction meets another owner.
+   *
+   * @return the contention manager
+   */
   ContentionManager manager() {
     return manager;
   }
 
+  /**
+   * Returns the pause points of this transaction.
+   *
+   * @return the hook
+   */
   Hook hook() {
     return hook;
   }
 
-  /** False only in the teaching variant that skips the status re-check after each open. */
+  /**
+   * False only in the teaching variant that skips the status re-check after each open.
+   *
+   * @return whether to re-check the status
+   */
   boolean recheck() {
     return recheck;
   }
 
-  /** Runs {@code body} with this transaction as the thread's current one, then restores. */
+  /**
+   * Runs {@code body} with this transaction as the thread's current one, then restores.
+   *
+   * @param <T> the type of the body's result
+   * @param body the code to run; not null
+   * @return what {@code body} returned
+   */
   <T> T within(Supplier<T> body) {
     Objects.requireNonNull(body, "body");
     Transaction previous = CURRENT.get();

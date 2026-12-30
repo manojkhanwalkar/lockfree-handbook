@@ -14,16 +14,26 @@ import java.util.concurrent.atomic.AtomicInteger;
  * #out(Object)} for each item they remove. After all threads finish, {@link #check(Collection)} is
  * given whatever remains in the structure. Items must be distinct, so tests insert unique values.
  * The harness uses a concurrent map and may block.
+ *
+ * @param <T> the item type; items are matched with {@code equals} and may not be null
  */
 public final class Conservation<T> {
   private final Map<T, AtomicInteger> balance = new ConcurrentHashMap<>();
 
-  /** Records that an item was inserted. Call it before the insert so a fast consumer is safe. */
+  /**
+   * Records that an item was inserted. Call it before the insert so a fast consumer is safe.
+   *
+   * @param item the item about to be inserted
+   */
   public void in(T item) {
     balance.computeIfAbsent(item, k -> new AtomicInteger()).incrementAndGet();
   }
 
-  /** Records that an item was removed. */
+  /**
+   * Records that an item was removed.
+   *
+   * @param item the item that was removed
+   */
   public void out(T item) {
     balance.computeIfAbsent(item, k -> new AtomicInteger()).decrementAndGet();
   }

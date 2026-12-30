@@ -10,10 +10,22 @@ package handbook.ex24_mcas;
  * is still undecided, and goes back to {@code expected} if not. See {@code docs/ex24_mcas.md}.
  */
 final class Install {
+  /** The operation that wants the cell. */
   final Descriptor descriptor;
+
+  /** The cell this placement is for. */
   final Cell<?> cell;
+
+  /** What the cell held, and goes back to if the operation is already decided. */
   final Object expected;
 
+  /**
+   * Creates one placement attempt.
+   *
+   * @param descriptor the operation that wants the cell
+   * @param cell the cell to claim
+   * @param expected the reference the cell must hold
+   */
   Install(Descriptor descriptor, Cell<?> cell, Object expected) {
     this.descriptor = descriptor;
     this.cell = cell;

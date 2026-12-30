@@ -25,6 +25,11 @@ public final class Workers {
   public static final class TimeoutError extends AssertionError {
     private static final long serialVersionUID = 1L;
 
+    /**
+     * Creates the error.
+     *
+     * @param message says what timed out
+     */
     TimeoutError(String message) {
       super(message);
     }

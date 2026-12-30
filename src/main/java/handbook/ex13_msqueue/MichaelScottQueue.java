@@ -26,6 +26,8 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>Garbage collection removes the ABA problem here: a node cannot be reused while any thread
  * still holds a reference to it, so a CAS that sees the same node object sees the same node.
+ *
+ * @param <T> the element type
  */
 public final class MichaelScottQueue<T> {
 

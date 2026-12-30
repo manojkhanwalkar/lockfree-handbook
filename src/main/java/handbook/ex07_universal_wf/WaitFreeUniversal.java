@@ -103,7 +103,14 @@ public final class WaitFreeUniversal<S, R> {
     this(n, factory, hook, 1);
   }
 
-  /** Test seam: starts the log at position {@code firstSeq}, to reach large positions quickly. */
+  /**
+   * Test seam: starts the log at position {@code firstSeq}, to reach large positions quickly.
+   *
+   * @param n the number of threads, at least 1
+   * @param factory creates one fresh, equal initial state per thread
+   * @param hook the pause points
+   * @param firstSeq the log position of the sentinel node; the public constructors use 1
+   */
   WaitFreeUniversal(int n, Supplier<S> factory, Hook hook, long firstSeq) {
     if (n < 1) {
       throw new IllegalArgumentException("n must be at least 1");
@@ -128,12 +135,21 @@ public final class WaitFreeUniversal<S, R> {
     }
   }
 
-  /** Length of the per-thread arrays; tests check the padding at the far end. */
+  /**
+   * Length of the per-thread arrays; tests check the padding at the far end.
+   *
+   * @return the number of array cells, padding included
+   */
   int capacity() {
     return announce.length();
   }
 
-  /** Array index of thread {@code i}: slot 0 is one stride in, away from the array header. */
+  /**
+   * Array index of thread {@code i}: slot 0 is one stride in, away from the array header.
+   *
+   * @param i the thread id
+   * @return the index of that thread's cell
+   */
   static int slot(int i) {
     return (i + 1) * STRIDE;
   }

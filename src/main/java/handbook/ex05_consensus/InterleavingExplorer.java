@@ -66,7 +66,11 @@ public final class InterleavingExplorer {
       List<String> trace,
       String finalState) {
 
-    /** Returns true if every interleaving satisfied the property. */
+    /**
+     * Returns true if every interleaving satisfied the property.
+     *
+     * @return true if {@code violations} is 0
+     */
     public boolean holdsForAll() {
       return violations == 0;
     }

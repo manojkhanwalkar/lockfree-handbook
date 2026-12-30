@@ -129,6 +129,8 @@ public final class AtomicSnapshot<T> {
    * Returns the number of slots.
    *
    * <p>Progress: wait-free (a constant). Linearization point: none; the value never changes.
+   *
+   * @return the number of slots given at construction
    */
   public int size() {
     return slotCount;

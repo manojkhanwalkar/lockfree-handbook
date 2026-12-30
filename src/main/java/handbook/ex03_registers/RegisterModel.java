@@ -7,7 +7,11 @@ import java.util.Optional;
 final class RegisterModel {
   private RegisterModel() {}
 
-  /** A write of {@code value}; it returns nothing. */
+  /**
+   * A write of {@code value}; it returns nothing.
+   *
+   * @param value the value written
+   */
   record Write(int value) {}
 
   /** A read; it must return the value of the latest write before it. */

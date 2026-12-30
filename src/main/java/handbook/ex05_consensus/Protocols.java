@@ -33,18 +33,38 @@ public final class Protocols {
    * decision[i]}.
    */
   static final class Regs {
+    /** Each thread's own proposal; fixed for the run. */
     final int[] input;
+
+    /** Shared: the slot where each thread publishes its proposal; {@link #NONE} until then. */
     final int[] prop = {NONE, NONE};
+
+    /** Private to each thread: what it last got from {@link #cell}. */
     final int[] seen = {NONE, NONE};
+
+    /** Private to each thread: the value it decided; {@link #NONE} while undecided. */
     final int[] decision = {NONE, NONE};
+
+    /** Shared: the winner's id, the first swapper's id or the ticket counter. */
     int cell;
 
+    /**
+     * Creates the starting state.
+     *
+     * @param cell the first value of the shared cell
+     * @param input0 thread 0's proposal
+     * @param input1 thread 1's proposal
+     */
     Regs(int cell, int input0, int input1) {
       this.cell = cell;
       this.input = new int[] {input0, input1};
     }
 
-    /** Agreement and validity: both decided, the same value, and that value is an input. */
+    /**
+     * Agreement and validity: both decided, the same value, and that value is an input.
+     *
+     * @return true if both hold; meant for a finished run
+     */
     boolean good() {
       return decision[0] == decision[1] && (decision[0] == input[0] || decision[0] == input[1]);
     }

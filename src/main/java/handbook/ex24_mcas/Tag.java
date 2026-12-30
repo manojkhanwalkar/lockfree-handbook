@@ -7,6 +7,11 @@ package handbook.ex24_mcas;
 final class Tag {
   private final String name;
 
+  /**
+   * Creates a tag.
+   *
+   * @param name the text {@code toString} returns
+   */
   Tag(String name) {
     this.name = name;
   }

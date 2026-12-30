@@ -93,7 +93,14 @@ final class Schedule {
     return new Outcome(result.get(), rivalPops, stack.domain().recycledTotal(), gate.arrivals());
   }
 
-  /** Makes a daemon thread that records, rather than loses, anything its body throws. */
+  /**
+   * Makes a daemon thread that records, rather than loses, anything its body throws.
+   *
+   * @param name the thread's name
+   * @param body what the thread runs
+   * @param failure receives what {@code body} threw
+   * @return the thread, not yet started
+   */
   static Thread daemon(String name, Runnable body, AtomicReference<Throwable> failure) {
     Thread thread =
         new Thread(
@@ -109,7 +116,12 @@ final class Schedule {
     return thread;
   }
 
-  /** Waits for a thread to freeze at the gate. */
+  /**
+   * Waits up to five seconds for a thread to freeze at the gate.
+   *
+   * @param gate the gate to watch
+   * @return true if the gate's threads arrived in time
+   */
   static boolean awaitFrozen(StallTest.Gate gate) {
     try {
       return gate.awaitFrozen(WAIT);
@@ -119,12 +131,23 @@ final class Schedule {
     }
   }
 
-  /** Waits up to the default limit for {@code thread}; throws if it is still alive. */
+  /**
+   * Waits up to five seconds for {@code thread}; throws if it is still alive.
+   *
+   * @param thread the thread to wait for
+   * @param name what to call it in the failure message
+   */
   static void join(Thread thread, String name) {
     join(thread, name, WAIT);
   }
 
-  /** Waits up to {@code limit} for {@code thread}; throws if it is still alive. */
+  /**
+   * Waits up to {@code limit} for {@code thread}; throws if it is still alive.
+   *
+   * @param thread the thread to wait for
+   * @param name what to call it in the failure message
+   * @param limit the longest to wait
+   */
   static void join(Thread thread, String name, Duration limit) {
     try {
       thread.join(limit.toMillis());

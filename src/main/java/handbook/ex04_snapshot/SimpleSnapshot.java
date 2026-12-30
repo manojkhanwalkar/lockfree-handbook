@@ -54,7 +54,12 @@ public final class SimpleSnapshot<T> {
     }
   }
 
-  /** Creates a snapshot of {@code n} slots holding {@code initial}, with no pause points. */
+  /**
+   * Creates a snapshot of {@code n} slots holding {@code initial}, with no pause points.
+   *
+   * @param n the number of slots, at least 1
+   * @param initial the initial value of every slot, not null
+   */
   public SimpleSnapshot(int n, T initial) {
     this(n, initial, Hook.NONE);
   }
@@ -112,7 +117,11 @@ public final class SimpleSnapshot<T> {
     }
   }
 
-  /** Returns the snapshot only; progress and linearization point as for {@link #scanCounted()}. */
+  /**
+   * Returns the snapshot only; progress and linearization point as for {@link #scanCounted()}.
+   *
+   * @return one value per slot, in slot order
+   */
   public List<T> scan() {
     return scanCounted().values();
   }

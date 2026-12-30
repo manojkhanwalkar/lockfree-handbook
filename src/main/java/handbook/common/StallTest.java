@@ -59,17 +59,31 @@ public final class StallTest {
       }
     }
 
-    /** Returns how many threads this gate freezes. */
+    /**
+     * Returns how many threads this gate freezes.
+     *
+     * @return the number given at construction
+     */
     public int maxFrozen() {
       return maxFrozen;
     }
 
-    /** Waits until {@code maxFrozen} threads are frozen; returns false on timeout. */
+    /**
+     * Waits until {@code maxFrozen} threads are frozen; returns false on timeout.
+     *
+     * @param timeout the longest to wait
+     * @return true once they are; false on timeout
+     * @throws InterruptedException if the waiting thread is interrupted
+     */
     public boolean awaitFrozen(Duration timeout) throws InterruptedException {
       return frozen.await(timeout.toNanos(), TimeUnit.NANOSECONDS);
     }
 
-    /** Returns how many threads have reached the point so far, frozen or not. */
+    /**
+     * Returns how many threads have reached the point so far, frozen or not.
+     *
+     * @return the count of arrivals; a thread that arrives twice counts twice
+     */
     public int arrivals() {
       return arrived.get();
     }
@@ -108,6 +122,11 @@ public final class StallTest {
    * separate, usually longer, wait for the victims to reach the gate, so a short {@code timeout}
    * for a blocking structure cannot fail the freeze on a loaded machine.
    *
+   * @param gate the gate the victims freeze at
+   * @param victims how many threads to freeze; must equal the gate's quota
+   * @param victimBody what each victim runs, with ids {@code 0..victims-1}
+   * @param others how many threads must still finish
+   * @param otherBody what each of them runs, with ids from {@code victims} upwards
    * @param freezeTimeout how long the victims get to reach the hook point
    * @param timeout how long the others get; each released victim gets the longer of the two waits
    * @return as for the shorter overload

@@ -22,7 +22,7 @@ A stack holds a, b, c, with a on top. Removed nodes go to a pool and are used ag
 
 The rival had already popped b, and now it is back on the stack. Anyone who pops it gets it a second time.
 
-The CAS asked "is the top still node a?". The answer was yes. But the real question was "has nothing changed?", and the answer to that was no. The top went from A to B... and back to A, and the CAS cannot tell. That is the **ABA problem**.
+The CAS asked "is the top still node a?". The answer was yes. But the real question was "has nothing changed?", and the answer to that was no. The top went from A to something else and back to A, and the CAS cannot tell. That is the **ABA problem**.
 
 Ordinary Java stacks do not have it. Example 11 allocates a fresh node for each push, and the garbage collector never reuses a node that a thread still refers to. ABA matters when you recycle nodes yourself: in an object pool, in off-heap memory, or in C and C++.
 

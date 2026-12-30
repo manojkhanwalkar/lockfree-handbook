@@ -2,21 +2,35 @@
 
 Package `handbook.ex18_pqueue`. Source: `SkipListPriorityQueue.java`, `Demo.java`, `StaleWalk.java`. The skip list it uses is `handbook.common.structures.LockFreeSkipList`, taught in [example 17](ex17_skiplist.md).
 
+> **Before you start.** Level: core, but it uses the skip list of [example 17](ex17_skiplist.md), so read sections 1 to 3 there first. Terms used: [quiescently consistent](glossary.md#quiescently-consistent), [linearizable](glossary.md#linearizable), [weakly consistent](glossary.md#weakly-consistent), [history](glossary.md#history), [lock-free](glossary.md#lock-free).
+
 ## 1. What you will learn
 
-You will build a priority queue by putting entries in the lock-free skip list and letting `removeMin` claim the first free entry it walks past. You will see why this is only **quiescently consistent**, not linearizable, and reproduce a history no sequential queue can explain. Progress guarantee: `add` and `removeMin` are **lock-free**. AMP chapter: 15.
+You will build a priority queue from the lock-free skip list: `removeMin` walks from the front and claims the first free entry. You will see why this is only **quiescently consistent**, not linearizable, and you will reproduce a history that no sequential queue can explain.
+
+**Progress guarantee:** `add` and `removeMin` are lock-free. **AMP chapter:** 15.
 
 ## 2. The problem
 
-A priority queue must give back the smallest item. A lock around a heap works but one stalled thread stops everyone. A lock-free sorted list gives the smallest item at its head, but a plain list needs a search of about `n / 2` nodes for each add, and a set cannot hold two items of the same priority. We want fast adds, duplicates, and removers that never wait for each other.
+A priority queue must give back the smallest item. Three simple designs fall short:
+
+- **A heap with a lock** works, but one stalled thread stops everyone.
+- **A sorted lock-free list** has the smallest item at its front, but each add searches about `n / 2` nodes.
+- **A set** cannot hold two items of the same priority.
+
+We want fast adds, duplicates, and removers that never wait for each other.
 
 ## 3. The idea
 
-Think of a queue of people at a ticket window who each hold a number. The window serves the lowest number first. Several clerks walk down the line from the front; each puts a hand on the first person nobody else has touched and takes them. A clerk who finds a hand already on someone just moves to the next. A new person can join the line behind a clerk who is already walking.
+People wait at a ticket window, each with a number. The lowest number is served first. Several clerks walk down the line from the front. Each puts a hand on the first person whom nobody else has touched. A clerk who finds a hand already there moves on to the next person.
 
-- **Entries.** An entry is `(priority, arrival number, value)`. The skip list keeps entries sorted by priority, then arrival number, so equal priorities are served first come first served and no two keys are equal.
-- **Claim flag.** Each entry has an `AtomicBoolean`. `removeMin` walks the bottom level and tries a CAS on the flag of each free entry. Exactly one caller wins the CAS, so exactly one caller gets the value.
-- **Unlink.** The winner then removes the entry from the skip list. Walkers skip claimed entries, so they never wait for the winner.
+In code:
+
+- **Entries.** An entry is `(priority, arrival number, value)`. The skip list sorts by priority, then by arrival number. So equal priorities are served first come, first served, and no two keys are equal.
+- **Claim.** Each entry has an `AtomicBoolean`. `removeMin` walks the bottom level and tries a CAS on the flag of each free entry. Exactly one caller wins that CAS and gets the value.
+- **Unlink.** The winner then removes the entry from the skip list. Others skip claimed entries, so they never wait for the winner.
+
+**The catch.** A new person can join the line *behind* a clerk who is already walking. That clerk never looks back. Section 7 shows what this costs.
 
 ## 4. Code structure
 
@@ -85,7 +99,7 @@ Uses `handbook.common.structures.LockFreeSkipList` (`add`, `remove`, `bottomLeve
   }
 ```
 
-The walk is the skip list's `bottomLevel()` iterator: sorted, weakly consistent and write-free. It has already read the next live entry before `next()` returns the current one, which is why an entry inserted in front of that position is missed.
+The walk is the skip list's `bottomLevel()` iterator: sorted, weakly consistent, and it never writes. The iterator always reads one live entry ahead, before `next()` returns the current one. That is why an entry inserted in front of that position is missed.
 
 ## 6. Picture it
 
@@ -108,13 +122,31 @@ main:                       add(1) done, add(9) done ^ release
 
 ## 7. Why it is correct
 
-**What holds.** A value is returned by exactly one `removeMin`, because the claim CAS has one winner per entry and only the winner unlinks it. A value is never lost: `add` links it with the skip list's bottom CAS, and an entry leaves only after being claimed. **Quiescent consistency:** whenever no call is running, the queue holds exactly the added values minus the removed ones, and removing from then on returns them in priority order, ties in arrival order. The tests check this at rest (a drain after parallel adds is sorted, parallel removal alone takes exactly the smallest `k`).
+**What holds.**
 
-**What does not hold: linearizability.** A walker reads forward only. An entry linked behind it is invisible to it, an entry linked ahead of it is visible. In the demo above, `add(1)` finishes before `add(9)` starts, yet `L` returns 9 and misses 1. A call that returns 9 must come before `add(1)` in any sequential order (1 was not there), and after `add(9)` (9 was there), and `add(1)` is before `add(9)`. No order fits, so the history is not linearizable; `LinChecker` confirms it on the recorded history, which includes the setup `add(3)` (without it the model would reject any `removeMin` returning 3 and prove nothing; a test checks the model accepts the legal sequential history built the same way). The claim CAS is where a returned value takes effect, but it is not a linearization point: the claimed entry need not be the minimum at that instant. A `removeMin` that returns `null` linearizes at no single point either: entries can be queued at every instant of the call and it can still return `null`, as one test shows.
+- *Each value is returned once.* The claim CAS has one winner per entry, and only the winner unlinks it.
+- *No value is lost.* `add` links the entry with the skip list's bottom CAS, and an entry leaves only after it was claimed.
+- *The queue is quiescently consistent.* Whenever no call is running, it holds exactly the added values minus the removed ones. Removing from then on returns them in priority order, ties in arrival order.
 
-**When it matters.** If your program needs strict order across overlapping calls (an event simulation that must never process time 9 while time 1 is waiting), this queue is wrong. If it is a scheduler or a work queue, a misordered item is served next time and exact order is only needed at rest, so it is fine.
+The tests check this at rest: a drain after parallel adds is sorted, and parallel removal alone takes exactly the smallest `k`.
 
-**Progress.** `add` is lock-free: the arrival number is one `getAndIncrement` (wait-free where the hardware provides fetch-and-add) and the skip list's `add` is lock-free. `removeMin` is lock-free: the walk only reads, a failed claim means another remover claimed that entry, and a thread frozen at `pq.duringWalk` or `pq.afterClaim` is simply skipped. The stall tests freeze a remover at each point and require three others to finish.
+**What does not hold: linearizability.** A walker reads forward only. It sees an entry linked ahead of it and misses one linked behind it. In the timeline above, `add(1)` finishes before `add(9)` starts, yet `L` returns 9 and misses 1. Try to put the calls in one order:
+
+1. A call that returns 9 must come before `add(1)`, because 1 was not there.
+2. It must come after `add(9)`, because 9 was there.
+3. But `add(1)` came before `add(9)`.
+
+No order fits. `LinChecker` confirms this on the recorded history. That history includes the setup `add(3)`; without it the model would reject any `removeMin` that returns 3, and prove nothing. A test also checks that the model accepts a legal sequential history built in the same way.
+
+**The claim CAS is not a linearization point.** It is where a returned value takes effect, but the claimed entry need not be the minimum at that instant. A `removeMin` that returns `null` has no single point either. Entries can be queued at every instant of the call and it can still return `null`, as one test shows.
+
+**When does it matter?** This queue is wrong if your program needs strict order across overlapping calls, such as an event simulation that must never process time 9 while time 1 is waiting. It is fine for a scheduler or a work queue. There, an item that was missed is served next time, and exact order is only needed at rest.
+
+**Progress: lock-free.**
+
+- `add` takes its arrival number with one `getAndIncrement` (wait-free where the hardware provides fetch-and-add), and the skip list's `add` is lock-free.
+- In `removeMin` the walk only reads, and a failed claim means that another remover claimed that entry.
+- A thread frozen at `pq.duringWalk` or `pq.afterClaim` is simply skipped. The stall tests freeze a remover at each point and require three others to finish.
 
 ## 8. Run it
 
@@ -142,7 +174,14 @@ nothing lost, nothing removed twice; the queue is empty: true
 OK
 ```
 
-Scenario 1 shows order and arrival order for ties. Scenario 2 shows that a remover frozen after claiming entry 0 stops nobody: the others removed the other 199. Scenario 3 is the stale walk: the two removers return 3 and 9, 1 is still queued, and no legal sequential order exists. Scenario 4: after the parallel adds the priorities taken in parallel (up to 249) are not larger than the ones left (from 250), because no add ran at the same time as the removers. The seed and thread count differ per run. The demo finishes in about half a second, also under `taskset -c 0`.
+What to notice:
+
+- **Scenario 1.** Priority order, with ties in arrival order.
+- **Scenario 2.** A remover frozen after it claimed entry 0 stops nobody: the others removed the other 199.
+- **Scenario 3.** The stale walk: the two removers return 3 and 9 while 1 is still queued.
+- **Scenario 4.** The priorities taken in parallel (up to 249) are not larger than the ones left (from 250), because no add ran at the same time as the removers.
+
+The seed and the thread count differ per run. The demo finishes in about half a second, also under `taskset -c 0`.
 
 ## 9. Common mistakes
 
@@ -150,7 +189,7 @@ Scenario 1 shows order and arrival order for ties. Scenario 2 shows that a remov
 - **Treating `null` as "the queue was empty".** It means the walk found nothing to claim.
 - **Using `Integer` subtraction to compare priorities.** It overflows for extreme values, and the order breaks.
 - **No arrival number.** Equal priorities would be the same key; the skip list would reject the second.
-- **Skipping the claim CAS.** Two walkers holding the same entry would both return it. The races in the parallel-removal and stall tests catch it; the stale walk catches it only sometimes (a get-then-set mutant survived that test in some runs).
+- **Skipping the claim CAS.** Two walkers that hold the same entry would both return it. The parallel-removal and stall tests catch this. The stale walk catches it only sometimes: a mutant that reads the flag and then sets it survived that test in some runs.
 - **Waiting for a claimed entry to leave.** The claimer may be stalled; walkers must skip it.
 
 ## 10. When to use it

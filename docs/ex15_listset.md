@@ -2,19 +2,42 @@
 
 Package `handbook.ex15_listset`. Source: `LockFreeListSet.java`, `BrokenFlagListSet.java`, `Demo.java`.
 
+> **Before you start.** Level: core. Read first: [example 13](ex13_msqueue.md). Terms used: [logical deletion and mark](glossary.md#logical-deletion), [sentinel](glossary.md#sentinel), [helping](glossary.md#helping), [linearization point](glossary.md#linearization-point), [lock-free](glossary.md#lock-free).
+
 ## 1. What you will learn
 
-You will build a sorted set as a linked list that many threads can change at once without locks, and see why a "deleted" flag must live inside the pointer it protects. Progress guarantee: `add` and `remove` are **lock-free**; `contains` is **wait-free** when the set of possible elements is finite. AMP chapter: 9.
+You will build a sorted set as a linked list that many threads can change at once without locks. You will see why a "deleted" flag must live inside the pointer it protects.
+
+**Progress guarantee:** `add` and `remove` are lock-free. `contains` is wait-free when the set of possible elements is finite. **AMP chapter:** 9.
 
 ## 2. The problem
 
-A list guarded by one lock is simple, but a thread descheduled inside the lock stops everyone. The lock-free version has two hard parts. First, a node cannot be cut out with one CAS if a neighbour may be changing at the same moment. Second, a thread that checks "is this node deleted?" and then acts on the answer can be wrong a nanosecond later: the check and the action are two steps.
+The list is 5 → 9. One thread adds 7 after 5 while another removes 5:
+
+| Step | Adder: `add(7)` | Remover: `remove(5)` | List from the head |
+|---|---|---|---|
+| 1 | finds its place: after 5 | | 5, 9 |
+| 2 | *stalls* | cuts 5 out of the list | 9 |
+| 3 | CAS on 5's pointer: 5 → 7 succeeds | | 9 |
+
+The adder reports success, but 7 hangs behind a node that is no longer in the list. **7 is lost.**
+
+A separate "deleted" flag on node 5 does not help. The adder checks the flag, the remover sets it, and then the adder links its node. The check and the action are two steps, and anything can happen in between.
+
+One lock around the list would avoid all this, but a thread that stalls inside the lock stops everyone.
 
 ## 3. The idea
 
-Think of a guest list on a clipboard, where each line ends with an arrow to the next line. To strike a guest off, you do not erase the line at once: first you write "cancelled" *on the arrow leaving that line* (step one, **mark**). Anyone who now tries to add a guest after that line finds the arrow stamped and knows the line is going away. Then someone redraws the arrow of the previous line to skip it (step two, **unlink**). Anyone walking the list who meets a cancelled line may do step two for you.
+Think of a guest list on paper, where each line ends with an arrow to the next line. To strike a guest off:
 
-In code the stamp is the mark bit of an `AtomicMarkableReference`: a pointer and one boolean that a single CAS reads and changes together. Elements are compared with `compareTo`, never by hash code, so equal hashes cannot make two different elements look the same.
+1. **Mark.** Write "cancelled" *on the arrow that leaves the guest's line*. From now on the guest is off the list.
+2. **Unlink.** Redraw the arrow of the line before, so that it skips the cancelled line.
+
+Whoever wants to add a guest after a cancelled line must change that very arrow. They find it stamped "cancelled" and look for another place. And anyone who walks the list and meets a cancelled line may do step 2 for you.
+
+In code, the word "cancelled" is the mark bit of an `AtomicMarkableReference`: a pointer and a boolean that one CAS checks and changes together. So "check the flag" and "change the pointer" become a single step.
+
+Elements are compared with `compareTo`, never by hash code, so two different elements with equal hashes stay different.
 
 ## 4. Code structure
 
@@ -63,7 +86,7 @@ if (w.pred().next.compareAndSet(w.curr(), node, false, false)) {
 }
 ```
 
-The CAS expects "points at `curr`, **not marked**". If `pred` has been marked meanwhile, the CAS fails and `add` starts again.
+The CAS expects "points at `curr`, **not marked**". If `pred` has been marked meanwhile, the CAS fails and `add` starts again. This is what saves the 7 of section 2.
 
 **remove.** Mark first, then try once to unlink.
 
@@ -78,7 +101,7 @@ w.pred().next.compareAndSet(victim, succ, false, false);
 return true;
 ```
 
-The mark CAS is the linearization point. It uses `compareAndSet(succ, succ, false, true)` and not `attemptMark`, because `attemptMark` also reports success when the node is already marked, and two removers would both return true.
+The mark CAS is the linearization point. It is `compareAndSet(succ, succ, false, true)` and not `attemptMark`. The method `attemptMark` also reports success when the node is already marked, so two removers could both return true.
 
 **contains.** No CAS, no restart, no write:
 
@@ -115,13 +138,33 @@ resumes: CAS 5.next expects (null,false)
 
 ## 7. Why it is correct
 
-*Linearization points:* a successful `add` at its link CAS; a successful `remove` at its marking CAS; an unsuccessful call at the read during `find` that showed an equal live element (for `add`) or none (for `remove`); `contains` returning true at its read of the mark of the first node not smaller than the key (the mark was clear). A `contains` returning false does not linearize at that mark read: it linearizes at the moment the matching node was marked. If there was no matching node, it linearizes at the read of the pointer that skipped the key or, when the node holding that pointer had itself been removed, at the moment that node was marked. (If the marking came before the call, take the call's start.) Reason: a traversal can stand on a removed node while an adder links the key elsewhere, so the element can be present at the last read although the call correctly returns false. Unlinking changes nothing a caller can see, because a marked node already counts as absent.
+**Where each call takes effect (linearization points).** A marked node counts as absent. Unlinking it later changes nothing that a caller can see.
 
-*Progress:* `add`, `remove` and `find` retry only when a CAS fails, and a failed CAS means another thread's CAS succeeded, so some call always finishes (lock-free). A thread frozen after marking blocks nobody: the next `find` that passes the node unlinks it. `contains` makes at most one step per node on its path and never waits, so it is wait-free if only finitely many elements are possible (a bounded list). With unlimited elements, other threads can keep linking new nodes ahead of it, so it is then guaranteed to finish only if they stop.
+| Call | Linearization point |
+|---|---|
+| `add` returns true | its link CAS |
+| `add` returns false | the read during `find` that showed an equal live element |
+| `remove` returns true | its marking CAS |
+| `remove` returns false | the read during `find` that showed no such element |
+| `contains` returns true | its read of the mark of the matching node; the mark was clear |
+| `contains` returns false | *not* its last read; see below |
 
-*Why the mark is in the pointer:* the link CAS expects the exact pair (successor, unmarked). Marking changes that pair, so a link CAS prepared before the mark cannot succeed after it. There is no moment between "check" and "act".
+**Why `contains` = false is special.** A walk can stand on a node that has been removed, while an adder links the key elsewhere. So the element can be present at the moment of the last read, although "false" is a correct answer for the call as a whole. The point is instead:
 
-*ABA:* garbage collection keeps an unlinked node from being reused while a thread still holds it. Each CAS also allocates a new immutable pair inside `AtomicMarkableReference`; that is the cost of keeping pointer and mark together in plain Java.
+- **The walk found the matching node, but marked:** the moment that node was marked.
+- **The walk found no matching node:** the read of the pointer that skipped the key. If the node that holds this pointer had itself been removed, it is the moment that node was marked.
+
+If the marking came before the call, take the call's start.
+
+**Progress.**
+
+- `add`, `remove` and `find` are lock-free. They retry only when a CAS fails, and a failed CAS means that another thread's CAS succeeded.
+- A thread frozen after marking blocks nobody. The next `find` that passes the node unlinks it.
+- `contains` makes at most one step per node on its path and never waits. With finitely many possible elements the path is bounded, so it is wait-free. With unlimited elements, other threads can keep linking new nodes ahead of it. Then it is only guaranteed to finish if they stop.
+
+**Why the mark must be in the pointer.** The link CAS expects the exact pair (successor, unmarked). Marking changes that pair. So a link CAS prepared before the mark cannot succeed after it. There is no gap between "check" and "act".
+
+**No ABA problem.** Garbage collection never reuses an unlinked node while a thread still holds it. The price of keeping pointer and mark together in plain Java: each CAS allocates a new immutable pair inside `AtomicMarkableReference`.
 
 ## 8. Run it
 
@@ -142,12 +185,17 @@ after add(7) raced with remove(5): separate flag keeps 7 = false, marked pointer
 OK
 ```
 
-Notice in scenario 1 that `contains(2)` is already `false` while three nodes are still linked (the marked node is still there), and that after another thread's `add(4)` the list is again exactly as long as its contents. Scenario 2 is the same interleaving on both sets. The seed and thread count depend on your machine; the key count in scenario 3 varies by run.
+What to notice:
+
+- **Scenario 1.** `contains(2)` is already `false` while three nodes are still linked: the marked node is still there. After another thread's `add(4)`, the list is again exactly as long as its contents, because that `add` unlinked node 2 on its way.
+- **Scenario 2.** The same interleaving on both sets. Only the marked pointer keeps the 7.
+
+The seed and the thread count depend on your machine. The key count in scenario 3 varies by run.
 
 ## 9. Common mistakes
 
-- **A separate deleted flag.** Checking a flag, then CASing the pointer, is two steps. A remover that slips in between makes the insert land behind an unlinked node and vanish (`BrokenFlagListSet`).
-- **`attemptMark` for the remove.** It succeeds on an already marked node, so two removers of one element both report success. The double success needs both removers past `find` before either marks; `removerThatLostTheMarkRaceReportsFalse` forces exactly that by freezing one remover at `remove.beforeMark`.
+- **A separate deleted flag.** Checking a flag and then changing the pointer are two steps. A remover that slips in between makes the new node land behind an unlinked one (`BrokenFlagListSet`).
+- **`attemptMark` for the remove.** It succeeds on an already marked node, so two removers of one element could both report success. For that, both must be past `find` before either marks. `removerThatLostTheMarkRaceReportsFalse` forces exactly this by freezing one remover at `remove.beforeMark`.
 - **Unlinking in `contains`.** `contains` never writes; it passes marked nodes and reads their mark. Adding writes would make it restart on failure and lose the wait-free claim.
 - **Comparing hash codes.** Two elements with equal hashes would collapse into one. Always use `compareTo`; elements that compare equal are the same element.
 - **Forgetting the restart in `find`.** If the unlink CAS fails and `find` just goes on, it may return a window whose `pred` is itself marked.

@@ -2,19 +2,38 @@
 
 Package `handbook.ex14_wfqueue`. Source: `WaitFreeQueue.java`, `Demo.java`. This example goes beyond the textbook (the source is the 2011 PPoPP paper by Kogan and Petrank).
 
+> **Before you start.** Level: advanced. Read first: [example 13](ex13_msqueue.md), which this one extends. Terms used: [announce](glossary.md#announce), [helping](glossary.md#helping), [descriptor](glossary.md#descriptor), [wait-free](glossary.md#wait-free), [slot and thread id](glossary.md#slot-and-thread-id).
+
 ## 1. What you will learn
 
-You will turn example 13's queue into a **wait-free** one: every call finishes within a number of its own steps that depends only on the number of threads, however the other threads are scheduled. The trick is to announce each call in a shared array and make every thread finish all older announced calls before it returns. Progress guarantee: **wait-free**, for a fixed set of thread ids and where the hardware's CAS does not retry. AMP chapter: beyond AMP.
+You will turn example 13's queue into a **wait-free** one. Every call finishes within a number of its own steps that depends only on the number of threads, however the other threads are scheduled. The trick has two parts: announce each call in a shared array, and make every thread finish all older announced calls before it returns.
+
+**Progress guarantee:** wait-free, for a fixed set of thread ids and where the hardware's CAS does not retry. **AMP chapter:** beyond AMP.
 
 ## 2. The problem
 
-Example 13 is lock-free: some call always finishes. But one unlucky thread can lose every CAS race for ever while others win, so that thread has no bound on its own steps. Wait-freedom removes that: no thread can be starved.
+Example 13 is lock-free: some call always finishes. That does not help an unlucky thread:
+
+| Round | Slow thread wants to add S | Fast threads | Who links a node |
+|---|---|---|---|
+| 1 | reads the last node | read the last node | a fast thread |
+| 2 | its CAS failed, reads again | read the last node | a fast thread |
+| 3 | its CAS failed, reads again | read the last node | a fast thread |
+| ... | | | |
+
+The queue makes progress in every round, and the slow thread never does. It has no bound on its own steps. Wait-freedom removes exactly this: no thread can be [starved](glossary.md#starvation).
 
 ## 3. The idea
 
-Picture a bakery with ticket numbers. You take a ticket (a *phase*, one higher than any ticket so far), write your order on a board (the `state` array), and before you leave you cook every order on the board whose ticket is not newer than yours, in board order (by id, not by ticket). A customer does not leave until every order with a ticket not newer than theirs is done, so even if you are slow, newer customers finish your order before they leave, and your order is done within a bounded amount of work.
+Picture a bakery where the customers cook.
 
-The list part is the same as example 13: a dummy node, `head` at the dummy, `tail` at the last node or one behind.
+1. **Take a ticket.** Its number, the *phase*, is one higher than any you can see.
+2. **Write your order on the board** (the `state` array), next to your name.
+3. **Before you leave, cook every order on the board whose ticket is not newer than yours**, your own included. Go down the board name by name, not by ticket number.
+
+Suppose you are slow. Every customer with a newer ticket must finish your order before leaving. So your order is done after a bounded amount of work, whether you move or not.
+
+The list itself is the same as in example 13: a dummy node at the front, `head` at the dummy, and `tail` at the last node or one behind.
 
 ## 4. Code structure
 
@@ -38,7 +57,7 @@ hook.at("wfq.afterPublish");
 help(me, phase);
 ```
 
-From the `state.set` on, any thread can finish this call. `help` scans the array once:
+From the `state.set` on, any thread can finish this call. The record `Op` is the [descriptor](glossary.md#descriptor) that tells them how. `help` scans the array once:
 
 ```java
 for (int id = 0; id < threads; id++) {
@@ -53,7 +72,13 @@ for (int id = 0; id < threads; id++) {
 }
 ```
 
-**Enqueue, three steps** (link, mark the owner's `Op` finished, advance `tail`), each done by whoever gets there first:
+**Enqueue has three steps.** Each is done by whichever thread gets there first:
+
+1. link the node after the last one;
+2. mark the owner's `Op` as finished;
+3. move `tail`.
+
+Step 1:
 
 ```java
 if (op.pending()
@@ -73,9 +98,15 @@ if (last == tail.get() && cur.node() == next) {
 }
 ```
 
-The `Op` is marked before `tail` moves. Otherwise a helper that still saw the `Op` pending after `tail` had moved onto the node could link that same node a second time.
+Steps 2 and 3 are the two CASes above, in that order. The `Op` must be marked before `tail` moves. Otherwise a helper could see `tail` already on the new node and the `Op` still pending, and link that same node a second time.
 
-**Dequeue, three steps** (point the owner's `Op` at the current dummy, claim the dummy with the owner's id, mark the `Op` finished and advance `head`). The claim is the decision:
+**Dequeue has three steps** too:
+
+1. point the owner's `Op` at the current dummy;
+2. claim the dummy by writing the owner's id into it;
+3. mark the `Op` as finished and move `head`.
+
+The claim is the decision:
 
 ```java
 ...
@@ -83,7 +114,9 @@ first.deqId.compareAndSet(-1, id);
 finishDequeue();
 ```
 
-The caller then reads the item from the node after the removed dummy; if the `Op` has no node the queue was empty and the result is `null`. After helping, both calls run `finishEnqueue()` or `finishDequeue()` once more, so `head` and `tail` do not lag behind a call that has returned.
+The caller then reads the item from the node after the removed dummy. If the `Op` has no node, the queue was empty and the result is `null`.
+
+After helping, both calls run `finishEnqueue()` or `finishDequeue()` once more. So `head` and `tail` do not lag behind a call that has returned.
 
 ## 6. Picture it
 
@@ -114,9 +147,27 @@ resumes: help finds nothing pending, returns
 
 ## 7. Why it is correct
 
-*Linearization points:* an enqueue at the successful CAS of the last node's `next` (any thread may run it, always between the call's announcement and its return); a dequeue that returns an item at the successful CAS of `deqId` on the removed dummy; an empty dequeue at the read of `head.next` returning null in the iteration whose CAS finished the call. That read happens after the announcement because the iteration began with `stillPending`, which read the call as announced. FIFO follows as in example 13: `next` goes from null once, and `head` moves along the links.
+**Where each call takes effect (linearization points).**
 
-*Progress:* a call announces itself and then scans `n` slots. Each helped call needs a few iterations, plus a few more for each other call that can be linked or claimed ahead of it, and a call returns only when every pending call with a phase not larger than its own is finished (helping is in id order, so a newer call with a lower id may link its own operation first), so by the paper's argument no other thread gets ahead of a given call more than a bounded number of times. The tests assert `4n + 8` helping iterations per call; it is a measured margin, not a proof: with all other threads frozen after announcing, the running thread needs exactly `n` iterations. Two limits on the claim: it holds for a fixed set of ids with one live thread per id, and it counts loop iterations, not allocation or garbage-collection pauses.
+| Call | Linearization point |
+|---|---|
+| `enqueue` | the successful CAS of the last node's `next`; any thread may run it, always between the call's announcement and its return |
+| `dequeue` that returns an item | the successful CAS of `deqId` on the removed dummy |
+| `dequeue` that returns `null` | the read of `head.next` as null, in the iteration whose CAS finished the call |
+
+The last read happens after the announcement, because the iteration began with `stillPending`, which saw the call as announced.
+
+**Why items leave in order.** As in example 13, each `next` goes from null to a node once, and `head` moves along the links.
+
+**Progress: wait-free.** The argument has three parts:
+
+1. A call announces itself and then scans `n` slots.
+2. Each call it helps needs a few iterations, plus a few more for each other call that is linked or claimed ahead of it.
+3. A call returns only when every pending call with a phase not larger than its own is finished. So, by the paper's argument, no other thread gets ahead of a given call more than a bounded number of times. Helping goes in id order, so a newer call with a lower id may still link its own operation first.
+
+The tests assert at most `4n + 8` helping iterations per call. That is a measured margin, not a proof. When all other threads are frozen after announcing, the running thread needs exactly `n` iterations.
+
+**Two limits on the claim.** It holds for a fixed set of ids with one live thread per id. And it counts loop iterations, not allocation or garbage-collection pauses.
 
 ## 8. Run it
 
@@ -136,7 +187,7 @@ taken 160000, left 0, none lost or duplicated; most helping steps in one call: 1
 OK
 ```
 
-Notice that thread 0's call is finished while thread 0 is still frozen, and its item comes out first. The seed, thread count and the "most helping steps" figure depend on your machine and run.
+What to notice: thread 0's call is finished while thread 0 is still frozen, and its item comes out first. The seed, the thread count and the "most helping steps" figure depend on your machine and run.
 
 ## 9. Common mistakes
 
@@ -148,7 +199,7 @@ Notice that thread 0's call is finished while thread 0 is still frozen, and its 
 
 ## 10. When to use it
 
-Almost never in application code: `ConcurrentLinkedQueue` is faster in the usual case, and its lock-free guarantee is enough unless you need a hard bound per call (for example a real-time thread). Use this example to see how helping turns lock-free into wait-free, and what it costs (an `Op` allocation per call and a scan of every slot).
+Almost never in application code. `ConcurrentLinkedQueue` is faster in the usual case, and its lock-free guarantee is enough unless you need a hard bound per call, for example in a real-time thread. Use this example to see how helping turns lock-free into wait-free. The price is an `Op` allocation per call and a scan of every slot.
 
 ## 11. Try it yourself
 

@@ -55,7 +55,7 @@ To know when the whole order is done, the kitchen counts the tickets that are on
 | `Workloads` | Parallel merge sort and N-Queens as tasks. |
 | `Demo` | The sort, the queens, a failing task, and the termination pitfall forced with a pause point. |
 
-From `handbook.common` it uses `Backoff` (idle workers and the waiting caller), `Config` (thread count, seeded random victims) and `Hook`. The pause points are `pool.fork.beforePush`, `pool.finish.beforePush` and `pool.finish.between`; those of the deques work too. The demo and tests add `StallTest` and `Workers`.
+From `handbook.common` it uses `Backoff` (idle workers and the waiting caller), `Config` (thread count, seeded random victims) and `Hook`. The pause points are `pool.invoke.beforeClaim`, `pool.fork.beforePush`, `pool.finish.beforePush` and `pool.finish.between`; those of the deques work too. The demo and tests add `StallTest` and `Workers`.
 
 A **unit** is one scheduled piece of work: a task body, or a task's continuation. A task with children is scheduled twice (body, then continuation); a leaf only once.
 

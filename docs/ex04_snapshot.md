@@ -22,7 +22,7 @@ Two threads each keep a number in their own slot, and a monitor reads the slots 
 The monitor reports [0, 1]. The slots never held that combination. This is a **torn read**.
 
 - **A lock** fixes it, but then one stalled writer stops every reader and writer.
-- **The double collect** is the simple lock-free fix: read every slot twice, and trust the result only if nothing changed in between. The answers are correct. But if some slot changes between every two collects, the reader retries for as long as that goes on.
+- **The double collect** is the simple fix without a lock: read every slot twice, and trust the result only if nothing changed in between. The answers are correct. But if some slot changes between every two collects, the reader retries for as long as that goes on.
 
 ## 3. The idea
 

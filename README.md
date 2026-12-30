@@ -34,7 +34,7 @@ Read the first two groups of the [glossary](docs/glossary.md), then follow this 
 | 2. Core structures | [9](docs/ex09_aba.md), [13](docs/ex13_msqueue.md), [15](docs/ex15_listset.md), [12](docs/ex12_elimination.md) | the ABA problem, helping, safe deletion from a list, elimination |
 | 3. The theory, in code | [3](docs/ex03_registers.md), [4](docs/ex04_snapshot.md), [5](docs/ex05_consensus.md), [6](docs/ex06_universal_lf.md), [10](docs/ex10_counting.md) | what reads and writes can do, why CAS is special, weaker kinds of correctness |
 | 4. Advanced topics, in any order | see below | |
-| 5. Putting it together | [25](docs/ex25_pipeline.md) | why lock-free parts do not make a lock-free whole |
+| 5. Putting it together | [25](docs/ex25_pipeline.md), after 2, 4, 8 and 16 | why lock-free parts do not make a lock-free whole |
 
 The advanced topics are separate paths. Pick what interests you:
 
@@ -91,7 +91,7 @@ To run an example, put its package name into `java -cp target/classes handbook.<
 java -cp target/classes handbook.ex13_msqueue.Demo          # one example, no Maven
 java -cp target/classes handbook.RunAll                     # every demo in order, pass/fail summary
 scripts/test-example.sh 13                                  # only example 13's tests and its coverage
-scripts/test-example.sh changed                             # whatever your diff against origin/main affects
+scripts/test-example.sh changed                             # whatever your commits since origin/main affect
 ./mvnw -q verify                                            # build and every test, with the 95% coverage gate
 ```
 

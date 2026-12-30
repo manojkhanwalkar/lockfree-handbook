@@ -8,7 +8,7 @@ This page is for people who change the code. It explains which tests run when, a
 
 ```
 scripts/test-example.sh 13        # one example: its tests, RulesTest, 95% line coverage of its package
-scripts/test-example.sh changed   # whatever your diff against origin/main affects
+scripts/test-example.sh changed   # whatever your commits since origin/main affect
 scripts/test-example.sh all       # everything
 ```
 

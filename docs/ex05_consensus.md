@@ -31,7 +31,7 @@ So the question is: **which atomic operations are strong enough to agree without
 
 Two people choose a restaurant by phone. Each first writes their pick on a shared whiteboard (**publish**). Then they need one irreversible event that says "you were first" (the **decisive step**). This example builds three such events:
 
-- **Queue:** a bag holds two tokens, WIN and LOSE. Take one, and you know where you stand.
+- **Queue:** two tokens wait in a line, WIN in front and LOSE behind it. Whoever takes a token first always gets WIN.
 - **`getAndSet`:** a mailbox. Swap your name in and see whose name was there before.
 - **Compare-and-set:** a sign-up line where only the first signature counts, and everyone can read it later.
 

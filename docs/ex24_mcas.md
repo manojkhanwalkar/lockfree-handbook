@@ -230,7 +230,7 @@ T1: resumes, finds the status decided, returns true
 **Why the conditional install is needed.** Suppose a helper read "B holds b0" long ago. Meanwhile the operation finished, and B was changed back to the same `b0` reference. If the helper placed the descriptor now, the cleanup would write the finished operation's value over newer data. Scenario 2 of the demo shows it. The conditional install prevents this:
 
 - The first CAS puts only a fresh `Install` in the cell. Then `complete` reads the status.
-- If the operation is already decided, the `Install` is replaced by the expected value. So a finished operation never returns.
+- If the operation is already decided, the `Install` is replaced by the expected value. So an operation that succeeded never comes back.
 - Each attempt makes a new `Install`. So a slow helper's old one can never match a newer one.
 
 **Why helping ends.** Entries are installed in increasing cell id. Suppose an operation meets another one's descriptor in cell *k*. That other operation already holds every shared cell below *k*, because it went in the same order; or it is already decided and only cleans up. So a chain of helping moves to cells with higher ids, or stops. Without the fixed order, two operations that list the same two cells in opposite orders help each other forever. In this code that shows up as a `StackOverflowError` (scenario 3).
@@ -242,7 +242,7 @@ T1: resumes, finds the status decided, returns true
 **When are all descriptors gone?** Once every helper has finished, not necessarily when the call returns. After the owner's cleanup pass:
 
 - A slow helper may still have an `Install` of the finished operation in a cell. It removes it itself, or any `read` or rival that meets it does so earlier.
-- A concurrent helper can put the descriptor back after the owner's pass. Whoever runs `help` next swaps it out again.
+- If the operation failed, a concurrent helper can put its descriptor back after the owner's pass. Whoever runs `help` next swaps it for the expected value again, so no value changes.
 
 The tests check that no cell holds an internal object after each scenario and after every stress run, with all threads joined. `staleHelperUndoesItsInstallAfterTheOwnerHasReturned` covers the slow helper.
 

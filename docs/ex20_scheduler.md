@@ -292,7 +292,7 @@ A worker frozen inside a task body holds only that body; every task in its deque
 **The deque never overflows at a release.** `release` pushes the continuation without a fallback, and that is safe:
 
 - A unit that was popped freed one place. A unit that was stolen or came from the inbox arrived when the worker's deque was empty.
-- A task's continuation exists only after all its children finished. Thieves take the oldest item first, so by then the deque is empty.
+- Suppose the unit is a body that forked children, and it is this unit that must push the continuation. Then all its children finished while the body was still running, so other workers must have stolen them. Thieves take the oldest item first, so everything older is gone too, and the deque is empty.
 
 A `fork` can overflow, because it runs while the body still has children in the deque. That is the limit `maxQueuedPerWorker`. It fails the run cleanly: the counts are taken back.
 

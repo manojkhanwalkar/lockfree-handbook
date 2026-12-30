@@ -196,7 +196,7 @@ So take the **earlier** of two moments: the read that showed the larger key or t
 | Frozen | What the others do |
 |---|---|
 | after marking | the next `find` unlinks the marked node |
-| before linking a node or a sentinel | they link theirs; the frozen thread's CAS fails later and it looks again |
+| before linking a node or a sentinel | they link theirs; if that changed the same spot, the frozen thread's CAS fails later and it looks again |
 | before the resize CAS | any other adder that sees the load limit passed makes the same CAS; the old one then fails harmlessly |
 
 **Progress of `contains`: lock-free, sometimes wait-free.** It writes nothing and retries nothing. It finishes unless others keep adding nodes ahead of it. It is wait-free only when there are finitely many possible elements and no two of them share a key. If two share a key, one of them can be removed and added again, which puts a fresh node at the end of the run. A walk can follow such fresh nodes for as long as others keep doing that. A probe test saw 1,001 steps for one `contains`, with two possible elements of one hash.
